@@ -1,0 +1,21 @@
+{
+  "name": "compflow",
+  "version": "1.0.0",
+  "description": "CompFlow - workforce compensation planning bolt-on for Oracle Fusion HCM",
+  "type": "module",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test test/*.test.js",
+    "qa": "node test/qa/ui.mjs",
+    "bench": "node scripts/bench.mjs",
+    "test:all": "npm test && npm run qa && npm run bench",
+    "reseed": "node -e \"import('./server/store.js').then(m=>m.reset())\""
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "axe-core": "^4.14.0",
+    "playwright-core": "^1.56.1"
+  }
+}
