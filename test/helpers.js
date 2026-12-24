@@ -9,18 +9,22 @@ const inUse = (port) => new Promise((res) => { const s = net.connect(port, '127.
 export async function startServer(port, env = {}) {
   if (await inUse(port)) throw new Error(`port ${port} already in use – refusing to test against a stale server`);
   const data = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cf-')), 'state.json');
-  const proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(port), COMPFLOW_DATA: data, ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
-  await new Promise((res, rej) => { proc.stdout.on('data', (d) => String(d).includes('running') && res()); proc.on('exit', (c) => rej(new Error('server exited ' + c))); setTimeout(() => rej(new Error('server start timeout')), 8000); });
+  const proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(port), COMPFLOW_DATA: data, RATE_LIMIT_PER_MIN: '10000000', ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const t0 = Date.now();
+  await new Promise((res, rej) => { proc.stdout.on('data', (d) => String(d).includes('running') && res()); proc.on('exit', (c) => rej(new Error('server exited ' + c))); setTimeout(() => rej(new Error('server start timeout')), 20000); });
   const base = `http://127.0.0.1:${port}`;
-  const call = async (user, method, p, body, raw) => {
-    const r = await fetch(base + '/api' + p, { method, headers: { 'X-User': user, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const call = async (user, method, p, body) => {
+    const r = await fetch(base + '/api' + p, { method, headers: { 'X-User': user, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) });
     const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; }
-    return { status: r.status, body: j };
+    return { status: r.status, body: j, headers: r.headers };
   };
-  return { base, call, stop: () => proc.kill() };
+  const stop = () => new Promise((res) => { if (proc.exitCode !== null) return res(); proc.once('exit', res); proc.kill(); });
+  return { base, call, stop, data, startMs: Date.now() - t0 };
 }
 export const ids = async (call) => {
   const users = (await call('x', 'GET', '/users')).body;
   const by = (re) => users.find((u) => re.test(u.title));
-  return { users, ceo: by(/Chief Executive/), cfo: by(/Chief Financial/), chro: by(/Chief People/), hrm: by(/Total Rewards/), board: users.find((u) => u.id === 'BOARD') };
+  const mgrs = users.filter((u) => u.role === 'manager' && u.reports > 3);
+  return { users, ceo: by(/Chief Executive/), cfo: by(/Chief Financial/), chro: by(/Chief People/), hrm: by(/Total Rewards/), board: users.find((u) => u.id === 'BOARD'),
+    mgr: mgrs.find((u) => u.level === 7), area: users.find((u) => u.level === 6 && u.role === 'manager'), store: users.find((u) => u.level === 5 && u.role === 'manager') };
 };

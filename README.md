@@ -4,6 +4,8 @@ Plan the merit/promotion budget, cascade it through the management hierarchy, le
 
 Zero runtime dependencies (Node ≥ 20). Run: `npm start` → http://localhost:3000
 
+**Default dataset:** 26,000 synthetic employees modelled on a multi-brand GCC retail group – UAE organised by brand division (Max, Splash, Lifestyle, Babyshop, Home Centre, Shoemart, Emax, Hospitality & Leisure, Styli/E-commerce) plus group functions; KSA, Qatar, Kuwait, Bahrain and Oman organised by country MD. AED base currency; local pay in AED/SAR/QAR/KWD/BHD/OMR; basic + housing + transport; nationalisation tracking; English and Arabic (RTL) UI. Set `COMPFLOW_EMPLOYEES=3000` for a smaller org. Not real company data.
+
 ## Experience by role
 | Role | What they get |
 |---|---|
@@ -16,14 +18,16 @@ Zero runtime dependencies (Node ≥ 20). Run: `npm start` → http://localhost:3
 - Top-down budget cascade with one-level holdback; allocation by guideline need or payroll
 - Segregation of duties: nobody approves/returns/signs a worksheet that decides their own pay; 2 distinct sign-offs to finalize
 - Calibration edits reopen the node and reset ancestor approvals (audited)
-- Multi-currency (employee currency, cycle FX, roll-ups in base currency)
+- Multi-currency (employee currency, cycle FX, roll-ups in AED); allowances (housing/transport) shown separately – merit applies to basic, optionally linked allowances; nationalisation share/targets and increase gap
+- English / Arabic (RTL) UI (language selector; `?lang=ar`)
 - Fusion adapter: `FUSION_MODE=mock` (default) or `live`; HDL `Assignment.dat`, `Salary.dat`, `ElementEntry.dat`; REST `POST /salaries`
 
 ## Scripts
-`npm test` (26 tests) · `npm run qa` (browser QA: personas × routes, axe WCAG A/AA, mobile overflow) · `npm run bench` (~5k employees)
+`npm test` (54 tests: engine, domain invariants, regression, security, performance, full cycle) · `npm run qa` (browser QA: personas × routes × en/ar × desktop/mobile, axe, XSS) · `npm run bench` (26k). QA plan and skills: `docs/QA_PLAN.md`; results: `docs/QA_REPORT.md`.
 
 ## Caveats (read before production)
 - **Fusion field names/HDL attributes are unverified against a real tenant** – validate with your pod's REST describe and HDL templates.
 - Demo auth is an `X-User` header (spoofable). `AUTH_MODE=oidc` intentionally fails closed (501) until a token verifier is wired in.
-- Rate/body limits are per-process; FX rates are maintained manually; accessibility was checked with automated tools only.
-- State is a JSON file (`data/state.json`); swap `server/store.js` for a database for multi-user deployment.
+- Rate/body limits are per-process; FX rates are maintained manually (pegged currencies); accessibility was checked with automated tools only; Arabic UI text is unreviewed by a native speaker.
+- KWD/BHD/OMR (3-decimal currencies) are held to 2 decimals in calculations – needs a payroll-grade rounding rule before go-live.
+- State is a JSON file (`data/state.json`, ~18 MB at 26k, written ~1 s after edits); swap `server/store.js` for a database for multi-user deployment.

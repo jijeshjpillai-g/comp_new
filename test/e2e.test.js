@@ -2,43 +2,40 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, ids } from './helpers.js';
 
-test('full cycle: plan → submit → approve → sign-off → finalize → publish', async (t) => {
+test('full cycle at 26k: plan every manager → submit → approve bottom-up → board + CEO sign-off → finalize → publish', { timeout: 600000 }, async (t) => {
   const s = await startServer(3411); t.after(s.stop);
   const { call } = s; const I = await ids(call); const hr = I.chro.id;
   assert.equal((await call(hr, 'POST', '/cycle/transition', { to: 'planning' })).status, 200);
-  const tree = (await call(hr, 'GET', '/tree/' + I.ceo.id)).body;
-  // walk the org bottom-up
-  const order = []; const walk = (n) => { n.children.forEach(walk); order.push(n.id); }; walk(tree);
-  const full = async (id) => { const ng = await call(id, 'GET', '/worksheet/' + id); return ng.body; };
-  for (const id of order) {
-    if (id === I.ceo.id) continue; // CEO's worksheet is deferred to the Board
-    const sh = (await call(id, 'GET', '/worksheet/' + id)).body;
-    if (!sh.rows.length) continue;
-    assert.equal((await call(id, 'POST', `/worksheet/${id}/apply-guidelines`, {})).status, 200);
-    // fill justification notes where needed
-    for (const r of (await call(id, 'GET', '/worksheet/' + id)).body.rows) if (r.flags.some((f) => f.needsNote)) await call(id, 'PUT', `/worksheet/${id}/${r.id}`, { note: 'Documented business justification' });
-    const sub = await call(id, 'POST', `/worksheet/${id}/submit`);
-    assert.equal(sub.status, 200, JSON.stringify(sub.body));
+  const mgrs = (await call(hr, 'GET', '/progress')).body.slice().reverse();   // lowest level first
+  assert.ok(mgrs.length > 1500, 'about 2,000 managers expected, got ' + mgrs.length);
+  let submitted = 0;
+  for (const m of mgrs) {
+    const g = await call(m.id, 'POST', `/worksheet/${m.id}/apply-guidelines`, {});
+    assert.equal(g.status, 200, `${m.id}: ${JSON.stringify(g.body)}`);
+    for (const r of g.body.rows) if (r.flags.some((f) => f.needsNote)) assert.equal((await call(m.id, 'PUT', `/worksheet/${m.id}/${r.id}`, { note: 'Documented business justification' })).status, 200);
+    const sub = await call(m.id, 'POST', `/worksheet/${m.id}/submit`);
+    assert.equal(sub.status, 200, `${m.id}: ${JSON.stringify(sub.body)}`); submitted++;
   }
-  // CEO's worksheet
-  const ceoSheet = (await call(I.ceo.id, 'GET', '/worksheet/' + I.ceo.id)).body;
-  assert.equal((await call(hr, 'POST', `/worksheet/${I.ceo.id}/apply-guidelines`, {})).status, 200);
-  for (const r of (await call(hr, 'GET', '/worksheet/' + I.ceo.id)).body.rows) if (r.flags.some((f) => f.needsNote)) await call(hr, 'PUT', `/worksheet/${I.ceo.id}/${r.id}`, { note: 'Documented business justification' });
-  assert.equal((await call(hr, 'POST', `/worksheet/${I.ceo.id}/submit`)).status, 200);
+  assert.equal(submitted, mgrs.length);
   assert.equal((await call(hr, 'POST', '/cycle/transition', { to: 'calibration' })).status, 200);
   assert.equal((await call(hr, 'POST', '/cycle/transition', { to: 'approval' })).status, 200);
-  // approve bottom-up
-  for (const id of order) {
-    const tryers = id === I.ceo.id ? ['BOARD'] : [hr, I.ceo.id, I.hrm.id];
+  for (const m of mgrs) {
+    const tryers = m.id === I.ceo.id ? ['BOARD'] : [hr, I.ceo.id, I.hrm.id];
     let ok = false, last;
-    for (const u of tryers) { last = await call(u, 'POST', `/nodes/${id}/approve`); if (last.status === 200) { ok = true; break; } }
-    assert.ok(ok, `${id}: ${JSON.stringify(last.body)}`);
+    for (const u of tryers) { last = await call(u, 'POST', `/nodes/${m.id}/approve`); if (last.status === 200) { ok = true; break; } }
+    assert.ok(ok, `${m.id}: ${JSON.stringify(last.body)}`);
   }
-  assert.equal((await call(hr, 'POST', '/cycle/transition', { to: 'finalized' })).status, 422, 'needs sign-offs');
+  assert.equal((await call(hr, 'POST', '/cycle/transition', { to: 'finalized' })).status, 422, 'needs two sign-offs');
   assert.equal((await call('BOARD', 'POST', '/cycle/signoff')).status, 200);
+  assert.equal((await call('BOARD', 'POST', '/cycle/signoff')).status, 409, 'same signer twice');
   assert.equal((await call(I.ceo.id, 'POST', '/cycle/signoff')).status, 200);
   assert.equal((await call(hr, 'POST', '/cycle/transition', { to: 'finalized' })).status, 200);
-  const f = (await call(hr, 'GET', '/fusion')).body; assert.ok(f.changes > 0); assert.ok(f.files.some((x) => x.name === 'Salary.dat'));
+  const f = (await call(hr, 'GET', '/fusion')).body;
+  assert.ok(f.changes > 1000); for (const n of ['Salary.dat', 'SalaryComponent.dat']) assert.ok(f.files.some((x) => x.name === n), n);
+  const sal = (await call(hr, 'GET', '/fusion/hdl?file=Salary.dat')).body.split('\n');
+  assert.match(sal[0], /^METADATA\|Salary\|/); assert.ok(sal.length > 1000);
+  const kw = (await call(hr, 'GET', '/fusion/hdl?file=Salary.dat&legislation=KW')).body.split('\n').filter((l) => l.startsWith('MERGE'));
+  assert.ok(kw.length > 100 && kw.every((l) => l.endsWith('|KWD')) && kw.every((l) => /\|\d+\.\d{3}\|/.test(l)), 'KWD amounts carry 3 decimals');
   const pub = await call(hr, 'POST', '/fusion/push'); assert.equal(pub.status, 200); assert.equal(pub.body.failed, 0);
   assert.equal((await call(hr, 'GET', '/cycle')).body.state, 'published');
 });

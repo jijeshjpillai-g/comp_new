@@ -8,11 +8,12 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
+<a class="skip" href="#main" data-i="Skip to content">Skip to content</a>
 <header class="top" role="banner">
-  <div class="brand">CompFlow <small>for Oracle Fusion HCM</small></div>
-  <nav id="nav" aria-label="Main"></nav>
-  <label class="who">Signed in as <select id="persona" aria-label="Switch persona"></select></label>
+  <div class="brand">CompFlow <small data-i="for Oracle Fusion HCM">for Oracle Fusion HCM</small></div>
+  <nav id="nav"></nav>
+  <label class="who"><span data-i="Signed in as">Signed in as</span> <select id="persona"></select></label>
+  <label class="who"><span data-i="Language">Language</span> <select id="lang"><option value="en">English</option><option value="ar">العربية</option></select></label>
 </header>
 <main id="main" tabindex="-1"><div id="view" aria-live="polite">Loading…</div></main>
 <div id="toast" role="status" aria-live="polite"></div>

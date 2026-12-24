@@ -6,7 +6,7 @@ let s, I, hr;
 test.before(async () => { s = await startServer(3412); I = await ids(s.call); hr = I.chro.id; await s.call(hr, 'POST', '/cycle/transition', { to: 'planning' }); });
 test.after(() => s.stop());
 const sheet = async (u, id) => (await s.call(u, 'GET', '/worksheet/' + id)).body;
-const firstMgr = async () => { const d = (await s.call(hr, 'GET', '/progress')).body.find((p) => p.headcount > 3 && p.id !== I.ceo.id); return d.id; };
+const firstMgr = async () => I.mgr.id;
 
 test('invalid matrix is rejected (400) and does not poison the server', async () => {
   assert.equal((await s.call(hr, 'PUT', '/cycle', { matrix: { 1: [] } })).status, 400);
@@ -24,5 +24,8 @@ test('CEO node cannot be approved by HR', async () => { assert.equal((await s.ca
 test('budget reallocation cannot exceed the org budget', async () => { const c = (await s.call(hr, 'GET', '/budget/' + I.ceo.id)).body.children[0]; assert.equal((await s.call(hr, 'PUT', '/budget/' + I.ceo.id, { children: { [c.id]: 9e9 } })).status, 422); });
 test('non-HR cannot change cycle settings', async () => { assert.equal((await s.call(I.ceo.id, 'PUT', '/cycle', { maxMeritPct: 5 })).status, 403); });
 test('stored HDL: three files with correct headers', async () => { const h = (await s.call(hr, 'GET', '/fusion/hdl?file=Salary.dat')).body; assert.equal(typeof h, 'string'); assert.equal((await s.call(hr, 'GET', '/fusion/hdl?file=nope.dat')).status, 404); });
-test('FX: updating rates is validated and base currency pinned to 1', async () => { assert.equal((await s.call(hr, 'PUT', '/cycle', { fx: { USD: 2 } })).status, 400); assert.equal((await s.call(hr, 'PUT', '/cycle', { fx: { INR: -1 } })).status, 400); assert.equal((await s.call(hr, 'PUT', '/cycle', { fx: { INR: 84 } })).status, 200); });
+test('FX: updating rates is validated and base currency pinned to 1', async () => { assert.equal((await s.call(hr, 'PUT', '/cycle', { fx: { AED: 2 } })).status, 400); assert.equal((await s.call(hr, 'PUT', '/cycle', { fx: { SAR: -1 } })).status, 400); assert.equal((await s.call(hr, 'PUT', '/cycle', { fx: { SAR: 1.03 } })).status, 200); });
+test('fx update with a bad currency code is rejected and keeps the other currencies', async () => { assert.equal((await s.call(hr, 'PUT', '/cycle', { fx: { __proto__: 1, 'bad key': 2 } })).status, 400); assert.equal((await s.call(hr, 'PUT', '/cycle', { fx: JSON.parse('{"__proto__":2}') })).status, 400); const fx = (await s.call(hr, 'GET', '/cycle')).body.fx; assert.ok(fx.KWD > 0 && fx.AED === 1); });
+test('SoD: nobody can set their own pay (HR editing a worksheet that contains HR)', async () => { const r = await s.call(hr, 'PUT', `/worksheet/${I.ceo.id}/${hr}`, { merit: 5 }); assert.equal(r.status, 403); await s.call(hr, 'POST', `/worksheet/${I.ceo.id}/apply-guidelines`, {}); const row = (await sheet(hr, I.ceo.id)).rows.find((x) => x.id === hr); assert.equal(row.input.merit, undefined); });
+test('a non-string return comment is a 400, never a 500', async () => { assert.equal((await s.call(hr, 'POST', `/nodes/${I.mgr.id}/return`, { comment: 12345 })).status, 400); assert.equal((await s.call(hr, 'POST', '/cycle/transition', { to: { a: 1 } })).status, 400); });
 test('finalize requires approval and sign-offs', async () => { assert.equal((await s.call(hr, 'POST', '/cycle/transition', { to: 'finalized' })).status, 409); });

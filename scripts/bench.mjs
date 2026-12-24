@@ -1,17 +1,12 @@
-// Scale benchmark: loads a ~4.8k-employee org in-process and times the hot read paths.
-import { generate } from '../server/seed.js';
+// Scale benchmark at 26,000 employees: in-process timings, memory and persisted size.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
-process.env.COMPFLOW_DATA = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'bench-')), 's.json');
+const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'bench-')), 's.json'); process.env.COMPFLOW_DATA = file;
+const mem = () => Math.round(process.memoryUsage().heapUsed / 1e6);
+const t0 = performance.now();
 const store = await import('../server/store.js'); const svc = await import('../server/service.js');
-const s = store.load();
-const base = generate(); const emps = [];
-for (let k = 0; k < 23; k++) for (const e of base) { const c = structuredClone(e); if (k) { c.id = e.id + '_' + k; c.managerId = e.managerId ? e.managerId + '_' + k : null; } if (k && !e.managerId) c.managerId = base[0].id; emps.push(c); }
-store.replaceEmployees(emps);
-const t = (n, f) => { const a = performance.now(); f(); console.log(n.padEnd(12), (performance.now() - a).toFixed(1) + ' ms'); };
-const hr = svc.users().find((u) => u.role === 'hr'); const root = svc.userOf(emps[0].id);
-console.log('employees', emps.length);
-t('dashboard', () => svc.dashboard(root.scope, hr));
-t('tree', () => svc.orgTree(root.scope, hr));
-t('progress', () => svc.progress(hr));
-t('exceptions', () => svc.exceptions(hr));
-t('budget', () => svc.budgetView(root.scope, hr));
+const s = store.load(); const buildMs = performance.now() - t0;
+const hr = svc.users().find((u) => u.role === 'hr'), root = s.emps[0].id;
+console.log(`employees ${s.emps.length} | build+load ${buildMs.toFixed(0)} ms | heap ${mem()} MB`);
+const t = (n, f) => { const a = performance.now(); f(); const b = performance.now() - a; const c = performance.now(); f(); console.log(n.padEnd(12), `${b.toFixed(1)} ms cold`.padEnd(18), `${(performance.now() - c).toFixed(1)} ms warm`); };
+t('dashboard', () => svc.dashboard(root, hr)); t('tree', () => svc.orgTree(root, hr)); t('progress', () => svc.progress(hr)); t('exceptions', () => svc.exceptions(hr)); t('budget', () => svc.budgetView(root, hr)); t('fusion', () => svc.fusionStatus(hr));
+store.flushNow(); console.log(`state file ${(fs.statSync(file).size / 1e6).toFixed(1)} MB | heap ${mem()} MB | rss ${Math.round(process.memoryUsage().rss / 1e6)} MB`);
