@@ -54,30 +54,40 @@ const LUMP_ELEMENT = process.env.FUSION_LUMP_ELEMENT || 'Merit Lump Sum';
  */
 export function buildChanges(emps, results, cycle) {
   const out = [];
+  const byId = new Map(emps.map((x) => [x.id, x]));   // O(1) lookup – a linear find here is O(n²) at 26k employees
   for (const r of results) {
-    const e = emps.find((x) => x.id === r.id); if (!e) continue;
-    const base = { employeeId: e.id, name: e.name, dateFrom: cycle.effectiveDate, assignmentNumber: e.fusion.assignmentNumber, assignmentId: e.fusion.assignmentId, currency: e.currency || cycle.currency };
+    const e = byId.get(r.id); if (!e) continue;
+    const base = { employeeId: e.id, name: e.name, dateFrom: cycle.effectiveDate, assignmentNumber: e.fusion.assignmentNumber, assignmentId: e.fusion.assignmentId, currency: e.currency || cycle.currency, legislation: e.legislation || e.country || '' };
     if (r.newGrade !== e.grade) out.push({ ...base, type: 'ASSIGNMENT', actionCode: 'PROMOTION', oldGrade: gradeName(e.grade), newGrade: gradeName(r.newGrade) });
-    if (r.recurring > 0) out.push({ ...base, type: 'SALARY', actionCode: r.newGrade !== e.grade ? 'PROMOTION' : 'CHANGE_SALARY', oldSalary: e.salary, newSalary: r.newSalary, salaryBasisName: e.fusion.salaryBasisName, salaryBasisId: e.fusion.salaryBasisId });
+    if (r.recurring > 0) out.push({ ...base, type: 'SALARY', actionCode: r.newGrade !== e.grade ? 'PROMOTION' : 'CHANGE_SALARY', oldSalary: e.salary, newSalary: r.newSalary, salaryBasisName: e.fusion.salaryBasisName, salaryBasisId: e.fusion.salaryBasisId, components: { basic: r.newSalary, housing: E_(e.housing, r, e), transport: E_(e.transport, r, e) } });
     if (r.lump > 0) out.push({ ...base, type: 'LUMP_SUM', element: LUMP_ELEMENT, amount: r.lump });
   }
   return out;
 }
 
 const d = (s) => s.replaceAll('-', '/');
+// allowance after the cycle: unchanged unless linked to basic (then scaled by the basic increase ratio)
+function E_(amt, r, e) { return Math.round(((amt || 0) * (r.allowDelta ? r.newSalary / e.salary : 1)) * 1000) / 1000; }
+const DEC = { KWD: 3, BHD: 3, OMR: 3 };
+const amt = (x, cur) => Number(x).toFixed(DEC[cur] ?? 2);
+const COMPONENTS = (process.env.FUSION_SALARY_COMPONENTS || 'Y') !== 'N';
 /**
  * HCM Data Loader files (bulk, asynchronous). Zip and upload via Data Exchange > Import and Load Data.
  * Attribute lists follow Oracle's HDL business-object docs but are UNVERIFIED against a tenant.
  */
-export function buildHdlFiles(changes) {
-  const files = {};
+export function buildHdlFiles(changes, legislation) {
+  const files = {}; if (legislation) changes = changes.filter((c) => c.legislation === legislation);
   const add = (name, header, rows) => { if (rows.length) files[name] = [header, ...rows].join('\n') + '\n'; };
+  const sal = changes.filter((c) => c.type === 'SALARY');
   add('Assignment.dat', 'METADATA|Assignment|AssignmentNumber|EffectiveStartDate|ActionCode|GradeCode',
     changes.filter((c) => c.type === 'ASSIGNMENT').map((c) => `MERGE|Assignment|${c.assignmentNumber}|${d(c.dateFrom)}|${c.actionCode}|${c.newGrade}`));
-  add('Salary.dat', 'METADATA|Salary|AssignmentNumber|DateFrom|ActionCode|SalaryBasisName|SalaryAmount|MultipleComponents',
-    changes.filter((c) => c.type === 'SALARY').map((c) => `MERGE|Salary|${c.assignmentNumber}|${d(c.dateFrom)}|${c.actionCode}|${c.salaryBasisName}|${c.newSalary}|N`));
+  // With components, SalaryAmount is the total (basic + allowances) and each component is its own line.
+  add('Salary.dat', 'METADATA|Salary|AssignmentNumber|DateFrom|ActionCode|SalaryBasisName|SalaryAmount|MultipleComponents|CurrencyCode',
+    sal.map((c) => `MERGE|Salary|${c.assignmentNumber}|${d(c.dateFrom)}|${c.actionCode}|${c.salaryBasisName}|${amt(COMPONENTS ? c.components.basic + c.components.housing + c.components.transport : c.newSalary, c.currency)}|${COMPONENTS ? 'Y' : 'N'}|${c.currency}`));
+  if (COMPONENTS) add('SalaryComponent.dat', 'METADATA|SalaryComponent|AssignmentNumber|DateFrom|SalaryBasisName|ComponentCode|ComponentAmount',
+    sal.flatMap((c) => [['BASIC', c.components.basic], ['HOUSING', c.components.housing], ['TRANSPORT', c.components.transport]].filter(([, v]) => v > 0).map(([k, v]) => `MERGE|SalaryComponent|${c.assignmentNumber}|${d(c.dateFrom)}|${c.salaryBasisName}|${k}|${amt(v, c.currency)}`)));
   add('ElementEntry.dat', 'METADATA|ElementEntry|AssignmentNumber|ElementName|EffectiveStartDate|EntryValue',
-    changes.filter((c) => c.type === 'LUMP_SUM').map((c) => `MERGE|ElementEntry|${c.assignmentNumber}|${c.element}|${d(c.dateFrom)}|${c.amount}`));
+    changes.filter((c) => c.type === 'LUMP_SUM').map((c) => `MERGE|ElementEntry|${c.assignmentNumber}|${c.element}|${d(c.dateFrom)}|${amt(c.amount, c.currency)}`));
   return files;
 }
 export const buildHdl = (changes) => buildHdlFiles(changes)['Salary.dat'] || '';

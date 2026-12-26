@@ -14,19 +14,23 @@ store.load();
 // (same SSO as Fusion) and map the `sub`/person number to the employee id here.
 function authUser(req) {
   if (process.env.AUTH_MODE === 'oidc') throw new HttpError(501, 'AUTH_MODE=oidc requires a configured token verifier (see docs/ARCHITECTURE.md)');
-  const id = req.headers['x-user'] || new URL(req.url, 'http://x').searchParams.get('as');
+  const id = req.headers['x-user'];   // header only: identities must not travel in URLs (logs, referers)
   const u = id && svc.userOf(String(id));
   if (!u) throw new HttpError(401, 'Unknown user');
   return u;
 }
 
+const SEC = {
+  'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Resource-Policy': 'same-origin',
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+};
 const MAX_BODY = 256 * 1024;
 const RATE = Number(process.env.RATE_LIMIT_PER_MIN || 600), hits = new Map();
-function rateOk(key) {
+function rateOk(key, mult = 1) {
   const now = Date.now(), w = hits.get(key) || [];
   const recent = w.filter((t) => now - t < 60_000); recent.push(now); hits.set(key, recent);
   if (hits.size > 5000) for (const [k, v] of hits) if (!v.some((t) => now - t < 60_000)) hits.delete(k);
-  return recent.length <= RATE;
+  return recent.length <= RATE * mult;
 }
 const routes = [];
 const on = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn });
@@ -37,7 +41,7 @@ on('GET', '/api/worksheet/:id', (c) => svc.getSheet(c.p.id, c.u));
 on('PUT', '/api/worksheet/:id/:emp', (c) => svc.setInput(c.p.id, c.p.emp, c.body, c.u));
 on('POST', '/api/worksheet/:id/apply-guidelines', (c) => svc.applyGuidelines(c.p.id, c.body, c.u));
 on('POST', '/api/worksheet/:id/clear', (c) => svc.clearInputs(c.p.id, c.u));
-on('GET', '/api/worksheet/:id/check', (c) => svc.blockers(c.p.id));
+on('GET', '/api/worksheet/:id/check', (c) => svc.checkSheet(c.p.id, c.u));
 on('POST', '/api/worksheet/:id/submit', (c) => svc.submit(c.p.id, c.u));
 on('POST', '/api/nodes/:id/approve', (c) => svc.approve(c.p.id, c.u));
 on('POST', '/api/nodes/:id/return', (c) => svc.sendBack(c.p.id, c.body.comment, c.u));
@@ -53,41 +57,43 @@ on('PUT', '/api/cycle', (c) => svc.updateCycle(c.body, c.u));
 on('POST', '/api/cycle/transition', (c) => svc.transition(c.body.to, c.u, { reopen: c.body.reopen }));
 on('POST', '/api/cycle/signoff', (c) => svc.signOff(c.u));
 on('GET', '/api/exceptions', (c) => svc.exceptions(c.u));
-on('GET', '/api/progress', (c) => svc.progress(c.u));
+on('GET', '/api/progress', (c) => svc.progress(c.u, c.q));
 on('GET', '/api/audit', (c) => svc.auditLog(c.u));
 on('GET', '/api/fusion', (c) => svc.fusionStatus(c.u));
 on('POST', '/api/fusion/pull', (c) => svc.pull(c.u));
 on('POST', '/api/fusion/push', (c) => svc.publish(c.u));
-on('GET', '/api/fusion/hdl', (c) => ({ raw: svc.hdl(c.u, c.q.file || 'Salary.dat') }));
+on('GET', '/api/fusion/hdl', (c) => ({ raw: svc.hdl(c.u, c.q.file || 'Salary.dat', c.q.legislation) }));
 on('POST', '/api/reset', (c) => { if (c.u.role !== 'hr') throw new HttpError(403, 'HR only'); store.reset(); return { ok: true }; });
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
-  const send = (code, body, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
+  const send = (code, body, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', ...SEC }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
   if (url.pathname.startsWith('/api/')) {
     try {
       const r = routes.find((x) => x.method === req.method && x.re.test(url.pathname));
       if (!r) return send(404, { error: 'Not found' });
       let body = {};
-      const who = String(req.headers['x-user'] || req.socket.remoteAddress);
-      if (!rateOk(who)) { res.setHeader('Retry-After', '30'); return send(429, { error: 'Too many requests' }); }
+      const who = String(req.headers['x-user'] || '').slice(0, 64);
+      if (!rateOk('u:' + who) || !rateOk('ip:' + req.socket.remoteAddress, 10)) { res.setHeader('Retry-After', '30'); return send(429, { error: 'Too many requests' }); }
       if (req.method !== 'GET') {
         const chunks = []; let size = 0;
         for await (const ch of req) { size += ch.length; if (size > MAX_BODY) { res.setHeader('Connection', 'close'); res.once('finish', () => req.destroy()); return send(413, { error: 'Request body too large' }); } chunks.push(ch); }
         const raw = Buffer.concat(chunks).toString(); body = raw ? JSON.parse(raw) : {};
         if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Body must be a JSON object');
       }
-      const out = await r.fn({ u: url.pathname === '/api/users' ? null : authUser(req), p: url.pathname.match(r.re).groups || {}, q: Object.fromEntries(url.searchParams), body });
+      const out = await r.fn({ u: url.pathname === '/api/users' && process.env.AUTH_MODE !== 'oidc' ? null : authUser(req), p: url.pathname.match(r.re).groups || {}, q: Object.fromEntries(url.searchParams), body });
       if (url.pathname === '/api/fusion/hdl') return send(200, out.raw, 'text/plain');
       return send(200, out);
     } catch (e) {
       if (e instanceof HttpError) return send(e.code, { error: e.message, details: e.details });
-      console.error(e); return send(e instanceof SyntaxError ? 400 : 500, { error: e instanceof SyntaxError ? 'Bad JSON' : 'Server error' });
+      if (e instanceof SyntaxError) return send(400, { error: 'Bad JSON' });
+      console.error(e); return send(500, { error: 'Server error' });
     }
   }
   const file = path.join(WEB, url.pathname === '/' ? 'index.html' : path.normalize(url.pathname).replace(/^(\.\.[/\\])+/, ''));
   if (!file.startsWith(WEB) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) return send(404, 'Not found', 'text/plain');
   send(200, fs.readFileSync(file), MIME[path.extname(file)] || 'application/octet-stream');
 });
+server.requestTimeout = 30_000; server.headersTimeout = 15_000; server.keepAliveTimeout = 5_000;
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => console.log(`CompFlow running on http://localhost:${PORT}  (Fusion mode: ${process.env.FUSION_MODE || 'mock'})`));

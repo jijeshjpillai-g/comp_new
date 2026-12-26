@@ -57,9 +57,12 @@ export function computeRow(e, input = {}, ctx) {
   }
   const newSalary = round2(salaryAfterMerit + promoAmt);
   const recurring = round2(meritAmt + promoAmt);
+  // Merit/promotion apply to BASIC. When allowances are linked to basic (cycle.allowanceLinked) they rise proportionally.
+  const allowTot = (e.housing || 0) + (e.transport || 0);
+  const allowDelta = ctx.cycle?.allowanceLinked && allowTot && e.salary ? round2((recurring * allowTot) / e.salary) : 0;
   return {
     merit, meritAmt, promoAmt, lump, newGrade, newSalary, newMin, newMid, newMax,
-    recurring, cost: round2(recurring + lump), recurringBase: round2(recurring / (e.fx || 1)), costBase: round2((recurring + lump) / (e.fx || 1)),
+    recurring, allowDelta, cost: round2(recurring + allowDelta + lump), recurringBase: round2((recurring + allowDelta) / (e.fx || 1)), costBase: round2((recurring + allowDelta + lump) / (e.fx || 1)),
     totalPct: round2((recurring / e.salary) * 100),
     newCompa: round2(newSalary / newMid),
   };

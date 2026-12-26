@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import * as E from './engine.js';
 import * as fusion from './fusion.js';
-import { GRADE_MID } from './seed.js';
+import { GRADE_MID, NATIONALISATION_TARGET, COUNTRIES } from './seed.js';
 import { HttpError } from './errors.js';
 import * as V from './validate.js';
 
@@ -9,32 +9,40 @@ const S = () => store.load();
 const gradeMid = (g) => GRADE_MID[g];
 /* Per-version memo: every mutation ends in store.save(), which bumps store.version(), so reads between writes are cheap. */
 let calcV = -1, calc = null;
+let treeFor = null, treeVal = null;
+const treeOf = () => { const e = S().emps; if (treeFor !== e || treeVal.n !== e.length) { treeVal = Object.assign(E.buildTree(e), { n: e.length }); treeFor = e; } return treeVal; };
 function C() {
   const v = store.version();
   if (calc && calcV === v) return calc;
-  calcV = v; calc = { tree: E.buildTree(S().emps), rows: new Map(), org: new Map(), proj: new Map(), factor: null, ctx: null };
+  calcV = v; calc = { tree: treeOf(), rows: new Map(), org: new Map(), proj: new Map(), factor: null, ctx: null, users: null };
   return calc;
 }
 const T = () => C().tree;
 const ctx = () => (C().ctx ||= { cycle: S().cycle, matrix: S().cycle.matrix, gradeMid });
 export { HttpError };
 const fail = (c, m) => { throw new HttpError(c, m); };
+/** 404 for ids that are not in the org – otherwise unknown ids crash (500) or pollute state. */
+const known = (id) => T().byId.get(id) || fail(404, 'Unknown organization or employee');
 
 /* ---------------- identity & access ---------------- */
 export const BOARD_ID = 'BOARD';
 export function users() {
-  const t = T();
-  const list = S().emps.filter((e) => t.isMgr(e.id)).map((e) => userOf(e.id)).sort((a, b) => b.level - a.level || a.name.localeCompare(b.name));
-  return [userOf(BOARD_ID), ...list];
+  const c = C(); if (c.users) return c.users;
+  const t = c.tree, emps = S().emps, keep = new Map();
+  for (const e of emps) if (t.isMgr(e.id) && (e.grade >= 7 || /Total Rewards/.test(e.title))) keep.set(e.id, e);
+  const area = emps.find((e) => e.grade === 6 && /^Area Manager/.test(e.title) && t.reports(e.id).length >= 3), store1 = emps.find((e) => e.grade === 5 && t.reports(e.id).length >= 8);
+  for (const e of [area, store1]) if (e) keep.set(e.id, e);
+  const list = [...keep.keys()].map((id) => userOf(id)).sort((a, b) => b.level - a.level || a.name.localeCompare(b.name));
+  return (c.users = [userOf(BOARD_ID), ...list]);
 }
 export function userOf(id) {
   const t = T();
-  if (id === BOARD_ID) return { id: BOARD_ID, name: 'Compensation Committee', title: 'Board of Directors', role: 'board', level: 10, reports: 0, scope: t.root };
+  if (id === BOARD_ID) return { id: BOARD_ID, name: 'Compensation Committee', nameAr: 'لجنة التعويضات', title: 'Board of Directors', role: 'board', level: 10, reports: 0, scope: t.root };
   const e = t.byId.get(id); if (!e) return null;
   const hr = /Chief People|Total Rewards/.test(e.title);
   const exec = /Chief Executive|Chief Financial/.test(e.title);
   const role = hr ? 'hr' : exec ? 'exec' : 'manager';
-  return { id: e.id, name: e.name, title: e.title, role, level: e.grade, reports: t.reports(e.id).length, scope: role === 'manager' ? e.id : t.root };
+  return { id: e.id, name: e.name, nameAr: e.nameAr, title: e.title, role, level: e.grade, reports: t.reports(e.id).length, scope: role === 'manager' ? e.id : t.root };
 }
 const canView = (u, mgrId) => u.role !== 'manager' || mgrId === u.id || T().chain(mgrId).includes(u.id);
 const mayEditState = () => ['planning', 'calibration'].includes(S().cycle.state);
@@ -78,11 +86,14 @@ function projectedCost(id) {
   const touchedNode = ['submitted', 'approved'].includes(statusOf(id));
   for (const rid of t.reports(id)) {
     const e = t.byId.get(rid); if (!e.eligible) continue;
-    sum += s.inputs[rid] || touchedNode ? row(e).r.costBase : (E.salB(e) * E.guidelineFor(s.cycle.matrix, e, f)[1]) / 100;
+    sum += s.inputs[rid] || touchedNode ? row(e).r.costBase : (E.salB(e) * E.guidelineFor(s.cycle.matrix, e, f)[1] / 100) * allowLoad(e);
   }
   for (const c of t.childMgrs(id)) sum += projectedCost(c);
   const v = E.round2(sum); m.set(id, v); return v;
 }
+
+/** Cost multiplier for allowances linked to basic (1 when allowances are fixed). */
+const allowLoad = (e) => (S().cycle.allowanceLinked && e.salary ? 1 + ((e.housing || 0) + (e.transport || 0)) / e.salary : 1);
 
 function sheetFor(mgrId, u) {
   const t = T(), m = t.byId.get(mgrId); if (!m) fail(404, 'Unknown manager');
@@ -92,7 +103,7 @@ function sheetFor(mgrId, u) {
     const { e, input, r, flags } = row(t.byId.get(id));
     const g = E.guidelineFor(s.cycle.matrix, e);
     return {
-      id: e.id, name: e.name, title: e.title, family: e.family, grade: e.grade, country: e.country, gender: e.gender, perf: e.perf, potential: e.potential,
+      id: e.id, name: e.name, nameAr: e.nameAr, title: e.title, family: e.family, grade: e.grade, country: e.country, gender: e.gender, nationality: e.nationality, housing: e.housing || 0, transport: e.transport || 0, totalCash: E.round2(e.salary + (e.housing || 0) + (e.transport || 0)), totalCashAfter: E.round2(r.newSalary + (e.housing || 0) + (e.transport || 0) + (r.allowDelta || 0)), site: e.site, perf: e.perf, potential: e.potential,
       isManager: t.isMgr(e.id), eligible: e.eligible, ineligibleReason: e.ineligibleReason, hireDate: e.hireDate, lastIncreaseDate: e.lastIncreaseDate,
       currency: e.currency || s.cycle.currency, fx: e.fx || 1, salaryBase: E.round2(E.salB(e)), salary: e.salary, min: e.min, mid: e.mid, max: e.max, marketP50: e.marketP50,
       compa: E.round2(E.compaRatio(e)), penetration: E.round2(E.rangePenetration(e) * 100), marketRatio: E.round2(e.salary / e.marketP50),
@@ -105,7 +116,7 @@ function sheetFor(mgrId, u) {
   const calibOverride = s.cycle.state === 'calibration' && (isAncestor || u.role === 'hr') && !t.reports(mgrId).includes(u.id);
   const locked = !mayEditState() || (['submitted', 'approved'].includes(st) && !calibOverride);
   return {
-    manager: { id: m.id, name: m.name, title: m.title, managerId: m.managerId, managerName: m.managerId ? t.byId.get(m.managerId).name : null },
+    manager: { id: m.id, name: m.name, nameAr: m.nameAr, title: m.title, site: m.site, country: m.country, currency: m.currency, managerId: m.managerId, managerName: m.managerId ? t.byId.get(m.managerId).name : null },
     cycle: { state: s.cycle.state, name: s.cycle.name, effectiveDate: s.cycle.effectiveDate, budgetEnforcement: s.cycle.budgetEnforcement, maxMeritPct: s.cycle.maxMeritPct },
     budget: { org: bud, direct, passedDown: E.round2(bud - direct), directSpend: ds, orgSpend: orgSpend(mgrId), remaining: E.round2(direct - ds), payroll: E.round2(rows.filter((r) => r.eligible).reduce((a, r) => a + r.salaryBase, 0)) },
     status: st, comment: rec.comment, locked, calibrationOverride: calibOverride && ['submitted', 'approved'].includes(st), canEdit: !locked && (u.id === mgrId || isAncestor || u.role === 'hr'),
@@ -135,6 +146,7 @@ export function setInput(mgrId, empId, patch, u) {
   const s = S(), t = T();
   if (!t.reports(mgrId).includes(empId)) fail(404, 'Employee does not report to this manager');
   const sh = sheetFor(mgrId, u); if (!sh.canEdit) fail(409, sh.locked ? 'Worksheet is locked (cycle state or submitted)' : 'You cannot edit this worksheet');
+  if (empId === u.id) fail(403, 'Conflict of interest: you cannot set your own pay');
   const e = t.byId.get(empId); if (!e.eligible) fail(400, `Not eligible: ${e.ineligibleReason}`);
   const cur = { ...(s.inputs[empId] || {}) };
   const LIM = { merit: [0, 100], promoPct: [0, 50], lump: [0, 10_000_000] };
@@ -148,7 +160,7 @@ export function setInput(mgrId, empId, patch, u) {
       cur.promoTo = g;
     }
   }
-  if ('note' in patch) cur.note = String(patch.note).slice(0, 500);
+  if ('note' in patch) { if (typeof patch.note !== 'string') fail(400, 'note must be text'); cur.note = patch.note.slice(0, 500); }
   reopenForEdit(mgrId, u, { emp: e.name, before: s.inputs[empId] || null, after: cur });
   s.inputs[empId] = cur;
   nodeRec(mgrId); if (s.nodes[mgrId].status === 'returned') s.nodes[mgrId].status = 'in_progress';
@@ -161,7 +173,7 @@ export function applyGuidelines(mgrId, { overwrite = false } = {}, u) {
   const s = S(); const sh = sheetFor(mgrId, u); if (!sh.canEdit) fail(409, 'Worksheet is locked');
   let n = 0; reopenForEdit(mgrId, u, { action: 'apply-guidelines' });
   for (const r of sh.rows) {
-    if (!r.eligible || (s.inputs[r.id]?.merit !== undefined && !overwrite)) continue;
+    if (!r.eligible || r.id === u.id || (s.inputs[r.id]?.merit !== undefined && !overwrite)) continue;
     // budget-scaled target, capped at the guideline max; the minimum is a warning guardrail, not forced (forcing it can overshoot the budget)
     const merit = Math.max(0, Math.min(r.guideline.max, Math.round(r.guideline.target * 10) / 10));
     s.inputs[r.id] = { ...(s.inputs[r.id] || {}), merit }; n++;
@@ -173,12 +185,13 @@ export function applyGuidelines(mgrId, { overwrite = false } = {}, u) {
 export function clearInputs(mgrId, u) {
   const sh = sheetFor(mgrId, u); if (!sh.canEdit) fail(409, 'Worksheet is locked');
   reopenForEdit(mgrId, u, { action: 'clear' });
-  for (const r of sh.rows) delete S().inputs[r.id];
+  for (const r of sh.rows) if (r.id !== u.id) delete S().inputs[r.id];
   store.audit(u, 'CLEAR', { mgrId }); store.save(); return sheetFor(mgrId, u);
 }
 
 /* ---------------- workflow ---------------- */
 export function blockers(mgrId) {
+  known(mgrId);
   const sh = sheetFor(mgrId, { role: 'hr', id: 'sys' }); const out = [], warns = [];
   for (const r of sh.rows) for (const f of r.flags) {
     if (f.severity === 'error') out.push({ emp: r.name, msg: f.msg });
@@ -189,7 +202,9 @@ export function blockers(mgrId) {
   if (over && S().cycle.budgetEnforcement === 'hard') out.push({ emp: '(budget)', msg: `Over budget by ${Math.round(sh.budget.directSpend - sh.budget.direct).toLocaleString()}` });
   return { blockers: out, warnings: warns, over };
 }
+export function checkSheet(mgrId, u) { known(mgrId); if (!canView(u, mgrId)) fail(403, 'Outside your organization'); return blockers(mgrId); }
 export function submit(mgrId, u) {
+  known(mgrId);
   const t = T(); const sh = sheetFor(mgrId, u);
   if (!sh.canEdit || u.id !== mgrId && u.role !== 'hr' && !t.chain(mgrId).includes(u.id)) fail(403, 'Cannot submit this worksheet');
   if (!mayEditState()) fail(409, 'Cycle is not accepting submissions');
@@ -207,6 +222,7 @@ function approverError(mgrId, u, { returning = false } = {}) {
   return 'You are not an approver for this organization';
 }
 export function approve(mgrId, u) {
+  known(mgrId);
   const t = T(); const n = nodeRec(mgrId);
   const err = approverError(mgrId, u); if (err) fail(403, err);
   if (n.status !== 'submitted') fail(409, 'Node is not submitted');
@@ -218,17 +234,19 @@ export function approve(mgrId, u) {
 }
 const cascadeUp = (id) => { for (const a of T().chain(id)) if (['submitted', 'approved'].includes(S().nodes[a]?.status)) S().nodes[a].status = 'in_progress'; };
 export function sendBack(mgrId, comment, u) {
+  known(mgrId);
   const n = nodeRec(mgrId);
   const err = approverError(mgrId, u, { returning: true }); if (err) fail(403, err);
-  if (!comment || comment.trim().length < 3) fail(400, 'A comment is required when returning');
+  if (typeof comment !== 'string' || comment.trim().length < 3) fail(400, 'A comment is required when returning');
   n.status = 'returned'; n.comment = `${u.name}: ${comment}`; cascadeUp(mgrId);
   store.audit(u, 'RETURN', { mgrId, comment }); store.save(); return { ok: true };
 }
 /** Bulk return: reopen a node and every sub-manager node that is submitted/approved. */
 export function reopenSubtree(mgrId, comment, u) {
+  known(mgrId);
   const t = T(); if (!t.byId.get(mgrId)) fail(404, 'Unknown node');
   if (!(u.role === 'hr' || u.role === 'board' || t.chain(mgrId).includes(u.id) || u.id === mgrId)) fail(403, 'Not allowed to reopen this organization');
-  if (!comment || comment.trim().length < 3) fail(400, 'A comment is required');
+  if (typeof comment !== 'string' || comment.trim().length < 3) fail(400, 'A comment is required');
   if (['finalized', 'published'].includes(S().cycle.state)) fail(409, 'Cycle is finalized');
   let n = 0;
   for (const id of [mgrId, ...t.subtree(mgrId).filter((x) => t.isMgr(x))]) {
@@ -241,6 +259,7 @@ export function reopenSubtree(mgrId, comment, u) {
 
 /* ---------------- budgets ---------------- */
 export function budgetView(mgrId, u) {
+  known(mgrId);
   if (!canView(u, mgrId)) fail(403, 'Outside your organization');
   const s = S(), t = T(), f = globalFactor();
   const kids = t.childMgrs(mgrId).map((c) => {
@@ -248,12 +267,13 @@ export function budgetView(mgrId, u) {
     const sal = subs.reduce((a, e) => a + E.salB(e), 0);
     const need = subs.reduce((a, e) => a + (E.salB(e) * E.guidelineFor(s.cycle.matrix, e, f)[1]) / 100, 0);
     const own = t.byId.get(c);
-    return { id: c, name: own.name, title: own.title, headcount: subs.length, payroll: Math.round(sal), budget: s.budgets[c] || 0, spend: orgSpend(c), projected: projectedCost(c), guidelineNeed: Math.round(need), floor: t.childMgrs(c).reduce((a, g) => a + (s.budgets[g] || 0), 0), status: statusOf(c) };
+    return { id: c, name: own.name, nameAr: own.nameAr, title: own.title, headcount: subs.length, payroll: Math.round(sal), budget: s.budgets[c] || 0, spend: orgSpend(c), projected: projectedCost(c), guidelineNeed: Math.round(need), floor: t.childMgrs(c).reduce((a, g) => a + (s.budgets[g] || 0), 0), status: statusOf(c) };
   });
   const org = s.budgets[mgrId] || 0, passed = kids.reduce((a, k) => a + k.budget, 0);
-  return { id: mgrId, name: t.byId.get(mgrId).name, org, passed: E.round2(passed), direct: E.round2(org - passed), directPayroll: Math.round(t.reports(mgrId).map((x) => t.byId.get(x)).filter((e) => e.eligible && !t.isMgr(e.id)).reduce((a, e) => a + E.salB(e), 0)), children: kids, editable: ['draft', 'planning', 'calibration'].includes(s.cycle.state) };
+  return { id: mgrId, name: t.byId.get(mgrId).name, nameAr: t.byId.get(mgrId).nameAr, org, passed: E.round2(passed), direct: E.round2(org - passed), directPayroll: Math.round(t.reports(mgrId).map((x) => t.byId.get(x)).filter((e) => e.eligible && !t.isMgr(e.id)).reduce((a, e) => a + E.salB(e), 0)), children: kids, editable: ['draft', 'planning', 'calibration'].includes(s.cycle.state) };
 }
 export function setBudget(mgrId, children, u) {
+  known(mgrId);
   const s = S(), t = T();
   if (!(u.id === mgrId || t.chain(mgrId).includes(u.id) || u.role === 'hr')) fail(403, 'Cannot reallocate this budget');
   if (!['draft', 'planning', 'calibration'].includes(s.cycle.state)) fail(409, 'Budgets are locked in this cycle state');
@@ -284,7 +304,7 @@ export function setPool(p, u) {
 }
 export function updateCycle(p, u) {
   need(u, 'hr'); const c = S().cycle;
-  const KNOWN = ['name', 'effectiveDate', 'maxMeritPct', 'minMonthsSinceIncrease', 'budgetEnforcement', 'guidelineEnforcement', 'matrix', 'rootApprovers', 'requiredSignoffs', 'fx'];
+  const KNOWN = ['name', 'effectiveDate', 'maxMeritPct', 'minMonthsSinceIncrease', 'budgetEnforcement', 'guidelineEnforcement', 'matrix', 'rootApprovers', 'requiredSignoffs', 'fx', 'allowanceLinked'];
   const unknown = Object.keys(p || {}).filter((k) => !KNOWN.includes(k));
   if (unknown.length) fail(400, `Unknown setting(s): ${unknown.join(', ')}`);
   const next = {};   // validate everything first, apply atomically
@@ -294,11 +314,13 @@ export function updateCycle(p, u) {
   if ('minMonthsSinceIncrease' in p) next.minMonthsSinceIncrease = V.num(p.minMonthsSinceIncrease, { min: 0, max: 60, int: true, name: 'minMonthsSinceIncrease' });
   if ('budgetEnforcement' in p) next.budgetEnforcement = V.oneOf(p.budgetEnforcement, ['soft', 'hard'], 'budgetEnforcement');
   if ('guidelineEnforcement' in p) next.guidelineEnforcement = V.oneOf(p.guidelineEnforcement, ['warn', 'error'], 'guidelineEnforcement');
+  if ('allowanceLinked' in p) { if (typeof p.allowanceLinked !== 'boolean') fail(400, 'allowanceLinked must be true or false'); next.allowanceLinked = p.allowanceLinked; }
   if ('requiredSignoffs' in p) next.requiredSignoffs = V.num(p.requiredSignoffs, { min: 1, max: 3, int: true, name: 'requiredSignoffs' });
   if ('matrix' in p) { const err = V.matrixError(p.matrix, next.maxMeritPct ?? c.maxMeritPct); if (err) fail(400, err); next.matrix = p.matrix; }
   if ('fx' in p) {
     if (!p.fx || typeof p.fx !== 'object') fail(400, 'fx must be an object {CUR: rate}');
-    next.fx = {}; for (const [k, v] of Object.entries(p.fx)) next.fx[k] = V.num(v, { min: 0.0001, max: 100000, name: `fx.${k}` });
+    next.fx = Object.create(null); for (const [k, v] of Object.entries(p.fx)) { if (!/^[A-Z]{3}$/.test(k)) fail(400, `fx key ${k.slice(0, 20)} must be a 3-letter currency code`); next.fx[k] = V.num(v, { min: 0.0001, max: 100000, name: `fx.${k}` }); }
+    next.fx = { ...c.fx, ...next.fx };   // partial updates keep the other currencies
     if (next.fx[c.currency] !== undefined && next.fx[c.currency] !== 1) fail(400, `fx.${c.currency} (base currency) must be 1`);
     next.fx[c.currency] = 1;
   }
@@ -310,7 +332,7 @@ export function updateCycle(p, u) {
 export function transition(to, u, opts = {}) {
   need(u, 'hr'); const s = S(), t = T(); const from = s.cycle.state;
   const i = store.STATES.indexOf(from), j = store.STATES.indexOf(to);
-  if (j < 0) fail(400, 'Unknown state');
+  if (typeof to !== 'string' || j < 0) fail(400, 'Unknown state');
   if (from === 'published') fail(409, 'Cycle already published to Fusion');
   if (j > i + 1 || j < i - 1) fail(409, `Cannot move ${from} → ${to}`);
   if (to === 'finalized') {
@@ -341,11 +363,12 @@ export function signOff(u) {
 
 /* ---------------- analytics ---------------- */
 export function orgTree(scopeId, u, depth = 3) {
+  known(scopeId);
   if (!canView(u, scopeId)) fail(403, 'Outside your organization');
   const t = T(), s = S();
   const node = (id, d) => {
     const e = t.byId.get(id), subs = t.subtree(id).map((x) => t.byId.get(x)).filter((x) => x.eligible);
-    return { id, name: e.name, title: e.title, headcount: subs.length, budget: s.budgets[id] || 0, spend: orgSpend(id), projected: projectedCost(id), status: statusOf(id), payroll: Math.round(subs.reduce((a, x) => a + E.salB(x), 0)), children: d > 0 ? t.childMgrs(id).map((c) => node(c, d - 1)) : [] };
+    return { id, name: e.name, nameAr: e.nameAr, title: e.title, headcount: subs.length, budget: s.budgets[id] || 0, spend: orgSpend(id), projected: projectedCost(id), status: statusOf(id), payroll: Math.round(subs.reduce((a, x) => a + E.salB(x), 0)), children: d > 0 ? t.childMgrs(id).map((c) => node(c, d - 1)) : [] };
   };
   return node(scopeId, depth);
 }
@@ -362,11 +385,12 @@ function equityFor(ids, eff = (e) => row(e).r) {
 }
 
 export function dashboard(scopeId, u) {
+  known(scopeId);
   if (!canView(u, scopeId)) fail(403, 'Outside your organization');
   const t = T(), s = S(); const ids = t.subtree(scopeId); const emps = ids.map((i) => t.byId.get(i)).filter((e) => e.eligible);
   const touchedNode = (e) => S().inputs[e.id] || ['submitted', 'approved'].includes(statusOf(e.managerId));
   const f = globalFactor();
-  const eff = (e) => { if (touchedNode(e)) return row(e).r; const inc = (e.salary * E.guidelineFor(s.cycle.matrix, e, f)[1]) / 100, incB = inc / (e.fx || 1); return { ...row(e).r, newSalary: e.salary + inc, recurring: E.round2(inc), cost: E.round2(inc), recurringBase: E.round2(incB), costBase: E.round2(incB) }; };
+  const eff = (e) => { if (touchedNode(e)) return row(e).r; const inc = (e.salary * E.guidelineFor(s.cycle.matrix, e, f)[1]) / 100, incB = (inc * allowLoad(e)) / (e.fx || 1); return { ...row(e).r, newSalary: e.salary + inc, recurring: E.round2(inc), cost: E.round2(inc), recurringBase: E.round2(incB), costBase: E.round2(incB) }; };
   const payroll = emps.reduce((a, e) => a + E.salB(e), 0);
   const planned = spendOf(ids), projected = projectedCost(scopeId);
   const perf = [1, 2, 3, 4, 5].map((p) => {
@@ -382,14 +406,26 @@ export function dashboard(scopeId, u) {
   const flagged = emps.filter((e) => row(e).flags.length).length;
   const receiving = emps.filter((e) => eff(e).cost > 0).length;
   return {
-    scope: { id: scopeId, name: t.byId.get(scopeId).name, title: t.byId.get(scopeId).title },
+    scope: { id: scopeId, name: t.byId.get(scopeId).name, nameAr: t.byId.get(scopeId).nameAr, title: t.byId.get(scopeId).title },
     cycle: { signoffs: s.cycle.signoffs || [], requiredSignoffs: s.cycle.requiredSignoffs || 2, name: s.cycle.name, promoPoolPct: s.cycle.promoPoolPct, meritPoolPct: s.cycle.meritPoolPct, state: s.cycle.state, effectiveDate: s.cycle.effectiveDate, signedOff: s.cycle.execSignedOff, timeline: s.cycle.timeline },
     kpi: { headcount: emps.length, payroll: Math.round(payroll), budget, planned, projected, projectedPct: payroll ? E.round2((projected / payroll) * 100) : 0, budgetPct: payroll ? E.round2((budget / payroll) * 100) : 0, utilization: budget ? E.round2((projected / budget) * 100) : 0, receiving, flagged, completed: status.approved || 0, nodes: mgrs.length },
     perf, compa: { bins, before, after }, status,
     equity: equityFor(ids, (e) => { const x = eff(e); return { ...x, newSalary: x.newSalary ?? e.salary + x.recurring, newMid: x.newMid || e.mid, newGrade: x.newGrade || e.grade }; }),
+    nationalisation: nationalisation(emps, eff),
     orgs: t.childMgrs(scopeId).map((c) => orgTree(c, u, 0)),
     pending: mgrs.filter((m) => statusOf(m) === 'submitted' && (t.chain(m).includes(u.id) || u.role !== 'manager')).map((m) => ({ id: m, name: t.byId.get(m).name })),
   };
+}
+
+function nationalisation(emps, eff) {
+  const by = {}; const tot = { n: { pay: 0, inc: 0, c: 0, compa: 0 }, x: { pay: 0, inc: 0, c: 0, compa: 0 } };
+  for (const e of emps) {
+    const k = e.country, nat = e.nationality === 'National', g = (by[k] ||= { country: k, name: COUNTRIES[k]?.name || k, nameAr: COUNTRIES[k]?.ar, headcount: 0, nationals: 0, target: NATIONALISATION_TARGET[k] ?? 0 });
+    g.headcount++; if (nat) g.nationals++;
+    const t = nat ? tot.n : tot.x, r = eff(e); t.pay += E.salB(e); t.inc += r.recurringBase; t.c++; t.compa += e.salary / e.mid;
+  }
+  const fin = (t) => ({ n: t.c, avgPct: t.pay ? E.round2((t.inc / t.pay) * 100) : 0, avgCompa: t.c ? E.round2(t.compa / t.c) : 0 });
+  return { countries: Object.values(by).map((g) => ({ ...g, share: g.headcount ? E.round2((g.nationals / g.headcount) * 100) : 0, target: Math.round(g.target * 100) })).sort((a, b) => b.headcount - a.headcount), nationals: fin(tot.n), expats: fin(tot.x) };
 }
 
 export function scenario(q, u) {
@@ -415,9 +451,11 @@ export function exceptions(u) {
   for (const id of nodesWithReports()) { const b = S().budgets[id]; if (b && orgSpend(id) > b + 0.5) out.unshift({ empId: '', name: t.byId.get(id).name, mgrId: id, mgr: t.byId.get(id).name, severity: 'warn', code: 'ORG_OVER_BUDGET', msg: `Org spend ${Math.round(orgSpend(id)).toLocaleString()} exceeds budget ${Math.round(b).toLocaleString()}`, pct: 0, note: '' }); }
   return out.slice(0, 300);
 }
-export function progress(u) {
+export function progress(u, q = {}) {
   need(u, 'hr', 'exec', 'board'); const t = T();
-  return nodesWithReports().map((id) => { const e = t.byId.get(id); return { id, name: e.name, title: e.title, status: statusOf(id), headcount: t.reports(id).length, budget: E.directBudget(S().budgets, t, id), spend: directSpend(id), submittedAt: S().nodes[id]?.submittedAt, level: e.grade }; }).sort((a, b) => b.level - a.level);
+  const minLevel = q.minLevel ? V.num(q.minLevel, { min: 1, max: 9, int: true, name: 'minLevel' }) : 0, limit = q.limit ? V.num(q.limit, { min: 1, max: 5000, int: true, name: 'limit' }) : 5000;
+  return nodesWithReports().map((id) => { const e = t.byId.get(id); return { id, name: e.name, nameAr: e.nameAr, title: e.title, status: statusOf(id), headcount: t.reports(id).length, budget: E.directBudget(S().budgets, t, id), spend: directSpend(id), submittedAt: S().nodes[id]?.submittedAt, level: e.grade }; })
+    .filter((p) => p.level >= minLevel && (!q.status || p.status === q.status)).sort((a, b) => b.level - a.level || a.name.localeCompare(b.name)).slice(0, limit);
 }
 export const auditLog = (u) => { need(u, 'hr', 'exec', 'board'); return S().audit.slice(0, 200); };
 
@@ -436,9 +474,11 @@ export function fusionStatus(u) {
     log: s.fusionLog.slice(0, 20), published: s.cycle.state === 'published',
   };
 }
-export function hdl(u, file = 'Salary.dat') {
-  need(u, 'hr'); const s = S(); const files = fusion.buildHdlFiles(fusion.buildChanges(s.emps, results(), s.cycle));
-  if (!Object.hasOwn(files, file)) { if (['Salary.dat', 'Assignment.dat', 'ElementEntry.dat'].includes(file)) return ''; fail(404, 'Unknown HDL file'); }
+export function hdl(u, file = 'Salary.dat', legislation) {
+  need(u, 'hr'); const s = S();
+  if (legislation && !COUNTRIES[legislation]) fail(400, 'Unknown legislation code');
+  const files = fusion.buildHdlFiles(fusion.buildChanges(s.emps, results(), s.cycle), legislation);
+  if (!Object.hasOwn(files, file)) { if (['Salary.dat', 'Assignment.dat', 'ElementEntry.dat', 'SalaryComponent.dat'].includes(file)) return ''; fail(404, 'Unknown HDL file'); }
   return files[file];
 }
 export async function publish(u) {
