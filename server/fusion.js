@@ -42,6 +42,14 @@ export async function pullWorkers(limit = 500) {
   return out;
 }
 
+/** Past and current salary of one person, newest first. */
+export async function salaryHistory(e, emps) {
+  if (MODE !== 'live') mock.connect(emps);
+  const items = (await get(`/salaries?q=AssignmentId=${e.fusion.assignmentId}&expand=salarySimpleComponents&orderBy=DateFrom:desc&limit=10&onlyData=true`)).items || [];
+  const list = items.map((x) => { const s = fromFusion(MAP.salary, x); return { from: s.dateFrom, action: s.action, currency: s.currency, basic: (s.components || []).map((c) => fromFusion(MAP.component, c)).find((c) => c.code === 'BASIC')?.amount ?? s.amount }; });
+  return list.map((h, i) => ({ ...h, pct: list[i + 1]?.basic ? round2((h.basic / list[i + 1].basic - 1) * 100) : null }));
+}
+
 const gradeName = (n) => (process.env.FUSION_GRADE_NAME_FORMAT || 'G{n}').replace('{n}', n);
 const LUMP_ELEMENT = process.env.FUSION_LUMP_ELEMENT || 'Merit Lump Sum';
 const COMPONENTS = (process.env.FUSION_SALARY_COMPONENTS || 'Y') !== 'N';

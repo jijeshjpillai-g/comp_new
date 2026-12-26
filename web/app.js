@@ -2,13 +2,14 @@
 import { $, $$, app, api, t, esc, nm, icon, pref, report, initTooltips } from './ui.js';
 import * as P from './pages.js';
 import * as W from './worksheet.js';
+import * as Team from './team.js';
 
 const q = new URLSearchParams(location.search);
 if (q.get('as')) pref.set('user', q.get('as'));
 if (q.get('lang')) { app.lang = q.get('lang') === 'ar' ? 'ar' : 'en'; pref.set('lang', app.lang); }
 if (q.get('as') || q.get('lang')) history.replaceState(null, '', location.pathname + location.hash);
 
-const PAGES = { ...P.PAGES, worksheet: W.worksheetPage }, ACTIONS = { ...P.ACTIONS, ...W.ACTIONS };
+const PAGES = { ...P.PAGES, worksheet: W.worksheetPage }, ACTIONS = { ...P.ACTIONS, ...W.ACTIONS, ...Team.ACTIONS };
 const NAV = {
   manager: [['overview', 'Overview'], ['worksheet', 'Worksheet'], ['budget', 'Budget'], ['approvals', 'Approvals'], ['scenario', 'Scenarios']],
   exec: [['overview', 'Overview'], ['budget', 'Budget'], ['approvals', 'Approvals'], ['scenario', 'Scenarios'], ['hr', 'Cycle & Governance']],
@@ -30,11 +31,18 @@ function applyLang() {
   $$('[data-i]').forEach((el) => (el.textContent = t(el.dataset.i)));
   $('#lang').value = app.lang; $('#lang').setAttribute('aria-label', t('Language')); $('#persona').setAttribute('aria-label', t('Switch persona')); $('#nav').setAttribute('aria-label', t('Main')); $('#theme').setAttribute('aria-label', t('Theme')); markTheme();
 }
+/** Shown only to people who are someone's stand-in. */
+function drawActing() {
+  const list = app.me.canActFor || [], box = $('#acting'); box.hidden = !list.length && !app.acting; box.classList.toggle('on', !!app.acting);
+  $('select', box).innerHTML = `<option value="">${t('Myself')}</option>${list.map((p) => `<option value="${esc(p.id)}" ${p.id === app.acting ? 'selected' : ''}>${nm(p)}</option>`).join('')}`; $('select', box).setAttribute('aria-label', t('Acting for'));
+}
 async function boot() {
   app.users = await api('/users');
   let id = pref.get('user');
+  if (id && !app.users.some((u) => u.id === id)) { const other = await api('/me').catch(() => null); if (other?.id === id) app.users.push(other); }   // anyone can be opened with ?as=, not only the people listed
   if (!app.users.some((u) => u.id === id)) { id = (app.users.find((u) => u.role === 'hr') || app.users[0]).id; pref.set('user', id); }
-  app.me = await api('/me');
+  try { app.me = await api('/me'); } catch (e) { if (!app.acting) throw e; app.acting = ''; app.me = await api('/me'); }   // the stand-in period may have ended
+  drawActing();
   $('#persona').innerHTML = app.users.map((u) => `<option value="${esc(u.id)}" ${u.id === id ? 'selected' : ''}>${nm(u)} · ${esc(u.title)}</option>`).join('');
   applyLang(); await render();
 }
@@ -55,10 +63,11 @@ $('#view').addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
   run(async () => { b.disabled = true; try { return await ACTIONS[b.dataset.act](b); } finally { b.disabled = false; } });
 });
-for (const [type, fn] of [['change', 'onChange'], ['input', 'onInput']]) $('#view').addEventListener(type, (e) => run(async () => { for (const m of [P, W]) await m[fn](e.target); }));
+for (const [type, fn] of [['change', 'onChange'], ['input', 'onInput']]) $('#view').addEventListener(type, (e) => run(async () => { for (const m of [P, W, Team]) await m[fn]?.(e.target); }));
 $('#view').addEventListener('keydown', W.onKey);
 document.addEventListener('click', (e) => $$('details.pop[open]').forEach((d) => { if (!d.contains(e.target)) d.open = false; }));
-$('#persona').onchange = (e) => { pref.set('user', e.target.value); app.me = null; history.replaceState(null, '', '#/overview'); boot(); };
+$('#acting select').onchange = (e) => { app.acting = e.target.value; app.me = null; history.replaceState(null, '', '#/overview'); boot(); };
+$('#persona').onchange = (e) => { app.acting = ''; pref.set('user', e.target.value); app.me = null; history.replaceState(null, '', '#/overview'); boot(); };
 $('#lang').onchange = (e) => { app.lang = e.target.value; pref.set('lang', app.lang); boot(); };
 $('#theme').onclick = (e) => { const b = e.target.closest('[data-theme-set]'); if (!b) return; document.documentElement.dataset.theme = b.dataset.themeSet; pref.set('theme', b.dataset.themeSet); markTheme(); };
 markTheme(); initTooltips();

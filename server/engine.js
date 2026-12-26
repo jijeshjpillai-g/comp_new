@@ -74,24 +74,44 @@ export function computeRow(e, input = {}, ctx) {
   };
 }
 
-/** Policy checks. Returns [{code, severity, msg}] */
+/**
+ * The same calculation as computeRow, step by step, for the "How this was calculated" view.
+ * Each step is { k, r, ...values }: k names the sentence the screen shows and r is the step's result.
+ */
+export function explainRow(e, input = {}, ctx, factor = 1) {
+  const r = computeRow(e, input, ctx), g = guidelineFor(ctx.matrix, e), out = [], allow = (e.housing || 0) + (e.transport || 0);
+  out.push({ k: 'compa', salary: e.salary, mid: e.mid, r: round2(compaRatio(e)) });
+  out.push({ k: 'guide', perf: e.perf, band: bandOf(compaRatio(e)).label, min: g[0], max: g[2], target: g[1], factor: round2(factor), r: round2(g[1] * factor) });
+  if (r.merit) out.push({ k: 'merit', salary: e.salary, pct: r.merit, r: r.meritAmt });
+  if (r.newGrade !== e.grade) {
+    const after = roundAmt(e.salary + r.meritAmt, e.currency), pct = Number(input.promoPct || 0), byPct = after * (1 + pct / 100);
+    out.push(byPct < r.newMin ? { k: 'promoMin', grade: r.newGrade, min: r.newMin, after, r: r.promoAmt } : { k: 'promo', after, pct, grade: r.newGrade, r: r.promoAmt });
+  }
+  if (r.recurring) out.push({ k: 'basic', salary: e.salary, up: r.recurring, r: r.newSalary });
+  if (r.allowDelta) out.push({ k: 'allow', up: r.recurring, allow, salary: e.salary, r: r.allowDelta });
+  if (r.cost) out.push({ k: 'cost', recurring: r.recurring, allow: r.allowDelta, lump: r.lump, r: r.cost });
+  if (r.cost && (e.fx || 1) !== 1) out.push({ k: 'base', cost: r.cost, fx: e.fx, r: r.costBase });
+  return out;
+}
+
+/** Policy checks. Returns [{code, severity, msg, p}]; p holds the values in msg, so the screen can show it in another language. */
 export function checkRow(e, input, row, ctx) {
   const flags = [];
   if (!e.eligible) {
-    if (row.cost > 0) flags.push({ code: 'INELIGIBLE', severity: 'error', msg: `Not eligible: ${e.ineligibleReason}` });
+    if (row.cost > 0) flags.push({ code: 'INELIGIBLE', severity: 'error', msg: `Not eligible: ${e.ineligibleReason}`, p: { why: e.ineligibleReason } });
     return flags;
   }
   const [gmin, , gmax] = guidelineFor(ctx.matrix, e);
   const m = Number(input?.merit || 0);
   const promo = row.promoAmt > 0;
   const hasNote = !!(input?.note && input.note.trim().length >= 5);
-  if (m > ctx.cycle.maxMeritPct) flags.push({ code: 'CAP', severity: 'error', msg: `Merit ${m}% exceeds policy cap of ${ctx.cycle.maxMeritPct}%` });
-  if (m > gmax + 1e-9) flags.push({ code: 'ABOVE_MAX', severity: ctx.cycle.guidelineEnforcement, msg: `Above guideline max (${gmax}%)${hasNote ? '' : ' – justification required'}`, needsNote: !hasNote });
-  if (m < gmin - 1e-9 && e.perf >= 4) flags.push({ code: 'BELOW_MIN_TOP', severity: 'warn', msg: `Top performer below guideline min (${gmin}%) – retention risk`, needsNote: !hasNote });
+  if (m > ctx.cycle.maxMeritPct) flags.push({ code: 'CAP', severity: 'error', msg: `Merit ${m}% exceeds policy cap of ${ctx.cycle.maxMeritPct}%`, p: { m, cap: ctx.cycle.maxMeritPct } });
+  if (m > gmax + 1e-9) flags.push({ code: 'ABOVE_MAX', severity: ctx.cycle.guidelineEnforcement, msg: `Above guideline max (${gmax}%)${hasNote ? '' : ' – justification required'}`, p: { max: gmax }, needsNote: !hasNote });
+  if (m < gmin - 1e-9 && e.perf >= 4) flags.push({ code: 'BELOW_MIN_TOP', severity: 'warn', msg: `Top performer below guideline min (${gmin}%) – retention risk`, p: { min: gmin }, needsNote: !hasNote });
   if (e.perf === 1 && row.recurring > 0 && !promo) flags.push({ code: 'LOW_PERF_RAISE', severity: 'warn', msg: 'Raise for lowest performance rating', needsNote: !hasNote });
-  if (row.newSalary > row.newMax + 0.5) flags.push({ code: 'OVER_RANGE', severity: 'warn', msg: `New salary exceeds range max by ${Math.round(row.newSalary - row.newMax).toLocaleString()} – consider lump sum` });
+  if (row.newSalary > row.newMax + 0.5) flags.push({ code: 'OVER_RANGE', severity: 'warn', msg: `New salary exceeds range max by ${Math.round(row.newSalary - row.newMax).toLocaleString()} – consider lump sum`, p: { over: Math.round(row.newSalary - row.newMax) } });
   const months = monthsBetween(e.lastIncreaseDate, ctx.cycle.effectiveDate);
-  if (months < ctx.cycle.minMonthsSinceIncrease && row.recurring > 0) flags.push({ code: 'FREQ', severity: 'warn', msg: `Last increase only ${months} months ago` });
+  if (months < ctx.cycle.minMonthsSinceIncrease && row.recurring > 0) flags.push({ code: 'FREQ', severity: 'warn', msg: `Last increase only ${months} months ago`, p: { months } });
   if (promo && !hasNote) flags.push({ code: 'PROMO_NOTE', severity: 'warn', msg: 'Promotion needs a business justification', needsNote: true });
   // Notes are mandatory for needsNote flags: escalate to error at submit time (see blockers)
   return flags;

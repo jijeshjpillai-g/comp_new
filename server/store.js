@@ -44,8 +44,11 @@ function build() {
   for (const e of emps) { e.currency ||= cycle.currency; e.fx = cycle.fx[e.currency] ?? 1; }
   const payroll = emps.filter((e) => e.eligible).reduce((s, e) => s + e.salary / e.fx, 0);
   const total = Math.round((payroll * (cycle.meritPoolPct + cycle.promoPoolPct)) / 100);
-  return { cycle, emps, inputs: {}, budgets: autoAllocate(emps, tree, total, cycle), nodes: {}, audit: [], fusionLog: [], lines: new Map(), seq: 1 };
+  return { cycle, emps, inputs: {}, budgets: autoAllocate(emps, tree, total, cycle), nodes: {}, audit: [], fusionLog: [], lines: new Map(), seq: 1, ...emptyRows() };
 }
+/** Smaller tables: each is a Map of rows by id, changed only through putRow() and dropRow(). */
+const ROWS = ['delegations', 'notices', 'worksheet_comments', 'saved_models'];
+const emptyRows = () => Object.fromEntries(ROWS.map((t) => [t, new Map()]));
 
 /* ---------------- reading ---------------- */
 const AUDIT_KEPT = 2000;   // in memory; the database keeps every entry
@@ -56,6 +59,7 @@ function read() {
   return {
     cycle: { ...settings, ...own }, emps: db.all('employees', 'sort_order').map(({ order, ...e }) => e), inputs: byKey(db.all('pay_inputs')), budgets: byKey(db.all('budgets'), (r) => r.amount), nodes: byKey(db.all('review_nodes')),
     audit: a.rows, seq: a.top + 1, fusionLog: db.all('fusion_loads', 'load_id DESC'), lines: new Map(db.all('fusion_lines').map((l) => [l.key, l])),
+    ...Object.fromEntries(ROWS.map((t) => [t, new Map(db.all(t).map((r) => [r.id, r]))])),
   };
 }
 /** First start after the move from the old JSON file: copy it in and leave the file itself alone. */
@@ -67,7 +71,7 @@ function legacy() {
   s.inputs ||= {}; s.budgets ||= {}; s.nodes ||= {}; s.audit ||= []; s.cycle.fx ||= { ...DEFAULT_FX };
   s.seq = Math.max(s.seq || 1, 1 + s.audit.reduce((m, a) => Math.max(m, a.id), 0));
   s.fusionLog = (s.fusionLog || []).map((l, i, all) => ({ id: all.length - i, at: l.at, by: l.by, mode: l.mode, status: 'completed', sent: l.sent, accepted: l.sent - l.failed - l.needsHdl, failed: l.failed, needsHdl: l.needsHdl }));
-  s.lines = new Map(); console.log(`Copied your data from ${LEGACY} into ${FILE}. The old file is unchanged.`); return s;
+  s.lines = new Map(); Object.assign(s, emptyRows()); console.log(`Copied your data from ${LEGACY} into ${FILE}. The old file is unchanged.`); return s;
 }
 export function load() {
   if (state) return state;
@@ -101,26 +105,41 @@ function changes() {
 }
 const MEM = { budgets: 'budgets', review_nodes: 'nodes' };
 const putEmployees = (h, emps) => { h.clear('employees'); emps.forEach((e, order) => h.insert('employees', { ...e, order })); };
+const touchedRows = new Map(ROWS.map((t) => [t, new Map()]));   // table -> id -> row before this request
+let newFiles = [];
+const remember = (t, id) => { const m = touchedRows.get(t); if (!m.has(id)) m.set(id, state[t].get(id)); };
+/** Add or replace a row. Rows are replaced, never edited in place. A row without an id gets the next one. */
+export function putRow(t, r) { let row = r; if (!r.id) { let top = 0; for (const id of state[t].keys()) if (id > top) top = id; row = { ...r, id: top + 1 }; } remember(t, row.id); state[t].set(row.id, row); return row; }
+export function dropRow(t, id) { remember(t, id); state[t].delete(id); }
+/** File content goes straight to the database with the rest of the request; it is not kept in memory. */
+export const putFile = (id, content) => newFiles.push({ id, content });
+export const getFile = (id) => db.file(id);
+const rowChanges = () => ROWS.flatMap((t) => [...touchedRows.get(t)].filter(([id, was]) => state[t].get(id) !== was).map(([id]) => ({ t, id, row: state[t].get(id) })));
+function settled() { touched.clear(); newFiles = []; for (const m of touchedRows.values()) m.clear(); }
 /** Everything not on disk yet, or null. */
 function pending() {
-  const list = changes(), cycle = JSON.stringify(state.cycle), fresh = state.audit.filter((a) => a.id >= saved.seq).reverse(), emps = state.emps !== saved.emps;
-  return list.length || cycle !== saved.cycle || fresh.length || emps ? { list, cycle, fresh, emps } : null;
+  const list = changes(), rows = rowChanges(), files = newFiles, cycle = JSON.stringify(state.cycle), fresh = state.audit.filter((a) => a.id >= saved.seq).reverse(), emps = state.emps !== saved.emps;
+  return list.length || rows.length || files.length || cycle !== saved.cycle || fresh.length || emps ? { list, rows, files, cycle, fresh, emps } : null;
 }
 function commit() {
-  const todo = pending(); if (!todo) { touched.clear(); return; } const { list, cycle, fresh, emps } = todo;
+  const todo = pending(); if (!todo) return settled(); const { list, rows, files, cycle, fresh, emps } = todo;
   db.write((h) => {
     if (emps) putEmployees(h, state.emps);
     for (const c of list) c.row ? h.put(c.table, c.row) : h.remove(c.table, c.id);
+    for (const c of rows) c.row ? h.put(c.t, c.row) : h.remove(c.t, c.id);
+    for (const f of files) h.insert('comment_files', f);
     if (cycle !== saved.cycle) h.put('cycles', cycleRow(state.cycle));
     for (const a of fresh) h.insert('audit_log', a);
   });
   for (const c of list) { const m = saved[MEM[c.table]]; if (!m) continue; if (c.row) m.set(c.id, c.val); else m.delete(c.id); }
-  Object.assign(saved, { cycle, seq: state.seq, emps: state.emps }); touched.clear();
+  Object.assign(saved, { cycle, seq: state.seq, emps: state.emps }); settled();
 }
 /** Put memory back to what the database holds. */
 function revert() {
-  if (!pending()) return touched.clear();   // a refused request usually changed nothing: keep the calculation caches
-  for (const [id, was] of touched) if (was === undefined) delete state.inputs[id]; else state.inputs[id] = was; touched.clear();
+  if (!pending()) return settled();   // a refused request usually changed nothing: keep the calculation caches
+  for (const [id, was] of touched) if (was === undefined) delete state.inputs[id]; else state.inputs[id] = was;
+  for (const [t, m] of touchedRows) for (const [id, was] of m) if (was === undefined) state[t].delete(id); else state[t].set(id, was);
+  settled();
   state.budgets = Object.fromEntries(saved.budgets); state.nodes = Object.fromEntries([...saved.nodes].map(([k, j]) => [k, JSON.parse(j)]));
   const fx = JSON.stringify(state.cycle.fx), emps = state.emps; state.cycle = JSON.parse(saved.cycle); state.emps = saved.emps; state.audit = state.audit.filter((a) => a.id < saved.seq); state.seq = saved.seq; if (emps !== saved.emps || fx !== JSON.stringify(state.cycle.fx)) stampFx(); _version++;
 }
@@ -138,7 +157,7 @@ export function tx(fn) {
 }
 function replaceAll(s) {
   db.write((h) => {
-    for (const t of ['pay_inputs', 'budgets', 'review_nodes', 'cycles', 'fusion_loads', 'fusion_lines']) h.clear(t);
+    for (const t of ['pay_inputs', 'budgets', 'review_nodes', 'cycles', 'fusion_loads', 'fusion_lines', 'comment_files', ...ROWS]) h.clear(t);
     putEmployees(h, s.emps); h.insert('cycles', cycleRow(s.cycle));
     for (const [id, i] of Object.entries(s.inputs)) h.insert('pay_inputs', { id, ...i });
     for (const [id, amount] of Object.entries(s.budgets)) h.insert('budgets', { id, amount });
@@ -146,7 +165,7 @@ function replaceAll(s) {
     for (const l of s.fusionLog) h.insert('fusion_loads', l);
     const from = saved?.seq ?? 0; for (const a of s.audit.filter((x) => x.id >= from).reverse()) h.insert('audit_log', a);
   });
-  saved = snapshot(s); touched.clear(); _version++;
+  saved = snapshot(s); settled(); _version++;
 }
 /** Start again with sample data. The audit trail is kept, and records the reset. */
 export function reset(user) {
@@ -157,7 +176,7 @@ export function reset(user) {
 }
 export function replaceEmployees(emps) { state.emps = emps; stampFx(); save(); }
 export function audit(user, action, detail) {
-  state.audit.unshift({ id: state.seq++, at: new Date().toISOString(), by: user?.name || 'system', byId: user?.id, action, detail });
+  state.audit.unshift({ id: state.seq++, at: new Date().toISOString(), by: user?.name || 'system', byId: user?.actor || user?.id, action, detail });
   if (state.audit.length > AUDIT_KEPT) state.audit.length = AUDIT_KEPT;
 }
 /** Record how far a Fusion load has got. Written at once, so a crash part-way never hides what was already sent. */

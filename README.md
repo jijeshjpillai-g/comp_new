@@ -9,7 +9,7 @@ Zero runtime dependencies (Node ≥ 22.13). Run: `npm start` (or `npm run dev` t
 ## Experience by role
 | Role | What they get |
 |---|---|
-| **Manager** | Worksheet with matrix guidelines (merit × performance × compa-ratio), live budget bar, filters, column chooser, position in range, employee details, CSV export, promotion/lump sum, policy flags, notes, review before submit; re-split budget to sub-managers |
+| **Manager** | Worksheet with matrix guidelines (merit × performance × compa-ratio), live budget bar, filters, column chooser, position in range, employee details, CSV export and upload, promotion/lump sum, saved models, currency switch, calculation steps, salary history, comments with files, policy flags, notes, review before submit; bulk approval, reminders, a stand-in while away; re-split budget to sub-managers |
 | **HR** | Cockpit: cycle state machine, pool %, matrix & FX config, exceptions, org progress, Fusion HDL/REST publish, audit trail |
 | **Executive** | Dashboard: budget vs projected, pay-for-performance, compa-ratio shift, equity gap, scenario planner, sign-off |
 | **Board** | Approves the top (CEO) worksheet, co-signs the cycle |
@@ -23,10 +23,11 @@ Zero runtime dependencies (Node ≥ 22.13). Run: `npm start` (or `npm run dev` t
 - Fusion adapter: `FUSION_MODE=mock` (default) or `live`; HDL `Assignment.dat`, `Salary.dat`, `SalaryComponent.dat`, `ElementEntry.dat`; REST `POST /salaries`. Rejected and interrupted loads can be practised with the mock, and a retry sends only what Fusion has not accepted
 
 ## Scripts
-`npm test` (74 tests: engine, domain invariants, storage and recovery, Fusion loads, regression, security, performance, full cycle) · `npm run qa` (browser QA: personas × routes × en/ar × desktop/mobile, axe, XSS) · `npm run bench` (26k). QA plan and skills: `docs/QA_PLAN.md`; results: `docs/QA_REPORT.md`.
+`npm test` (84 tests: engine, teamwork, domain invariants, storage and recovery, Fusion loads, regression, security, performance, full cycle) · `npm run qa` (browser QA, two parts side by side: a full plan-to-approval run, and personas × routes × en/ar × desktop/mobile, axe, XSS) · `npm run bench` (26k). QA plan and skills: `docs/QA_PLAN.md`; results: `docs/QA_REPORT.md`.
 
 ## Caveats (read before production)
 - **Fusion field names/HDL attributes are unverified against a real tenant** – validate with your pod's REST describe and HDL templates.
+- Reminders are shown inside CompFlow only; nothing is e-mailed. Attachments (2 MB each) are checked for type but not scanned for viruses. Salary history comes from the mock and is invented.
 - Demo auth is an `X-User` header (spoofable). `AUTH_MODE=oidc` intentionally fails closed (501) until a token verifier is wired in.
 - Rate/body limits are per-process; FX rates are maintained manually (pegged currencies); accessibility was checked with automated tools only; Arabic UI text is unreviewed by a native speaker.
 - Pay amounts round half up to the currency's decimals (3 for KWD, BHD and OMR, 2 otherwise). Confirm this rule with payroll before go-live.

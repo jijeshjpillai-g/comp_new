@@ -1,6 +1,6 @@
 # CompFlow roadmap: closing the gap to best-in-class
 
-Written 2026-12-26. Phases 0, 1 and 2 are built, apart from the Arabic review. Phases 3–7 are proposed.
+Written 2026-12-26. Phases 0 to 3 are built, apart from the Arabic review. Phases 4–7 are proposed.
 
 **Agreed 2026-12-26**
 - Phases 0–6 are a proof of concept on synthetic data, with Oracle Fusion mocked.
@@ -12,7 +12,7 @@ Written 2026-12-26. Phases 0, 1 and 2 are built, apart from the Arabic review. P
 
 Compared with Oracle Workforce Compensation (Redwood), SAP SuccessFactors Compensation, Workday Compensation, Pave and beqom, using the vendors' public documentation and product pages. Product pages are marketing, no vendor product was tested hands-on, and an empty "seen in" does not mean the others lack the feature.
 
-✅ in CompFlow · 🆕 added in Phase 1 · 🟡 partial · ❌ missing
+✅ in CompFlow · 🆕 added in the phase shown · 🟡 partial · ❌ missing
 
 | Capability | Seen in | CompFlow | Phase |
 |---|---|---|---|
@@ -22,17 +22,17 @@ Compared with Oracle Workforce Compensation (Redwood), SAP SuccessFactors Compen
 | Alerts per person, split by severity | Oracle | 🆕 | 1 |
 | Position in range before and after; employee detail panel | Oracle, SAP | 🆕 | 1 |
 | Download the worksheet | Oracle | 🆕 CSV | 1 |
-| Edit offline and upload again | Oracle | ❌ | 3 |
-| Salary history in the worksheet | SAP, Oracle | 🟡 last increase date only | 3 |
-| Switch between plan, local and preferred currency | Oracle, SAP | ❌ | 3 |
-| Show how a value was calculated | Oracle | ❌ | 3 |
-| Notes and attachments | Oracle | 🟡 one note per person | 3 |
-| Saved models applied to a team | Oracle | 🟡 guidelines only | 3 |
+| Edit offline and upload again | Oracle | 🆕 CSV | 3 |
+| Salary history in the worksheet | SAP, Oracle | 🆕 | 3 |
+| Switch between plan, local and preferred currency | Oracle, SAP | 🆕 | 3 |
+| Show how a value was calculated | Oracle | 🆕 | 3 |
+| Notes and attachments | Oracle | 🆕 | 3 |
+| Saved models applied to a team | Oracle | 🆕 | 3 |
 | **Budgets, approvals, administration** | | | |
 | Top-down budgets with live tracking | SAP, Workday, Pave | ✅ | – |
 | Pool, policy, matrix and exchange-rate screens | SAP, beqom | 🆕 (API existed, no screen) | 1 |
 | Approval queue with spend, flags and blocked teams | – | 🆕 | 1 |
-| Bulk approval, delegation, reminders | Oracle (proxy) | ❌ | 3 |
+| Bulk approval, delegation, reminders | Oracle (proxy) | 🆕 reminders inside CompFlow only | 3 |
 | Configurable approval route | SAP | ❌ fixed bottom-up | 6 |
 | Several plans at once, off-cycle changes | Workday | ❌ one cycle | 5 |
 | Change log with who, when, before and after | SAP, Oracle | ✅ | – |
@@ -75,9 +75,20 @@ Theme based on landmarkgroup.com (`docs/DESIGN.md`), sidebar layout, light and d
 - Found on the way: Oracle's documentation lists `DateTo` and `MultipleComponents` as required when creating a salary, and does not accept `ActionCode`. The earlier request would probably have failed; it now follows the documentation.
 - Still open for Phase 7: how promotions and lump sums are loaded live, and the component codes.
 
-### Phase 3: Manager and approver productivity (M)
-Bulk approve, delegation, reminders, salary history, currency switch, calculation trail, comment threads and attachments, saved models, spreadsheet upload, and policy messages in Arabic.
-- *Done when* a manager can plan and submit a team of 15 without leaving the worksheet.
+### Phase 3: Manager and approver productivity (done)
+A browser test plans and submits a team of 15 without leaving the worksheet.
+- ✅ **Worksheet:** saved models with a budget preview, spreadsheet upload with a preview, currency switch, and a panel per person with the calculation steps, salary history, comments and files.
+- ✅ **Approvals:** approve several worksheets at once. Any that cannot be approved are listed with the reason.
+- ✅ **Stand-ins:** a manager can hand over to another manager for up to 90 days. It must be someone outside their organization, so nobody decides their own or their colleagues' pay. Everything is logged under both names.
+- ✅ **Reminders:** to managers who have not submitted and approvers with worksheets waiting, at most once a day each.
+- ✅ Policy messages on the worksheet are in Arabic.
+
+Limits to know about:
+- Reminders and messages appear inside CompFlow only. E-mail needs the company mail service, so it belongs in Phase 7.
+- Upload accepts CSV (UTF-8), not Excel's own format.
+- Salary history is invented by the Fusion mock.
+- Attachments are not virus-scanned. Add scanning in Phase 7.
+- Some error messages from the server are still in English only.
 
 ### Phase 4: Calibration, equity and market (L)
 Calibration sessions with a performance and potential grid, pay equity analysis by comparable group, market survey import, and a pay range builder.
@@ -109,7 +120,8 @@ Starts once you accept the proof of concept. **No real pay data is loaded before
 - **Fusion tenant:** check every assumed field, load test data both ways, reconcile totals, and rehearse a failed load
 - **Oracle Database:** write the Oracle version of the storage layer, migrate, compare row counts and pay totals, and rehearse going back
 - **Sign-in:** single sign-on through Oracle IAM replaces the user picker
-- **Protection:** encryption, retention and purge rules, backup and restore test, independent security test
+- **Messages:** e-mail delivery for reminders
+- **Protection:** virus scanning of attachments, encryption, retention and purge rules, backup and restore test, independent security test
 - **Launch:** parallel run against the current process, then a pilot division
 - *Done when* totals match between CompFlow, Oracle Database and Fusion, and an unauthenticated request returns nothing.
 

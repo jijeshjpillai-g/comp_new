@@ -1,5 +1,5 @@
 // Shared UI helpers: session state, i18n, formatting, API access, dialogs, tooltips and chart primitives.
-import { AR } from './i18n.js';
+import { AR, POLICY_AR } from './i18n.js';
 
 export const $ = (s, root = document) => root.querySelector(s);
 export const $$ = (s, root = document) => [...root.querySelectorAll(s)];
@@ -8,10 +8,12 @@ export const pref = {
   get(k, d = null) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* storage unavailable */ } },
 };
-export const app = { me: null, users: [], lang: pref.get('lang', 'en') };
+export const app = { acting: '', me: null, users: [], lang: pref.get('lang', 'en') };
 
 /* ---------------- text & numbers ---------------- */
 export const t = (s) => (app.lang === 'ar' ? AR[s] ?? s : s);
+/** Fill {placeholders}. Values are HTML: escape them first. */
+export const tf = (text, v) => text.replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m));
 const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });   // Latin digits in both languages (common in GCC business UIs)
 const cf = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 export const fmt = (n) => (n == null ? '–' : nf.format(Math.round(n)));
@@ -26,9 +28,21 @@ export const nm = (o) => esc(app.lang === 'ar' && o?.nameAr ? o.nameAr : o?.name
 export const day = (iso) => ltr(esc(String(iso || '').slice(0, 10)));
 export const when = (iso) => ltr(esc(String(iso || '').slice(0, 16).replace('T', ' ')));
 
+/** Policy message in the chosen language, as plain text. The server writes English and adds the code and values. */
+export function flagMsg(f) {
+  const s = app.lang === 'ar' && POLICY_AR[f.code]; if (!s) return f.msg;
+  return tf(s, Object.fromEntries(Object.entries(f.p || {}).map(([k, v]) => [k, typeof v === 'number' ? v.toLocaleString('en-US') : t(v)]))) + (f.needsNote ? POLICY_AR.NOTE : '');
+}
+
 /* ---------------- API ---------------- */
+const headers = () => ({ 'X-User': pref.get('user', ''), ...(app.acting ? { 'X-Acting-For': app.acting } : {}) });
+/** Files need the identity header, so a plain link would not work. */
+export async function download(path, name) {
+  const r = await fetch('/api' + path, { headers: headers() }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+  const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
 export async function api(path, opt = {}) {
-  const r = await fetch('/api' + path, { method: opt.method || 'GET', headers: { 'X-User': pref.get('user', ''), 'Content-Type': 'application/json' }, body: opt.body ? JSON.stringify(opt.body) : undefined });
+  const r = await fetch('/api' + path, { method: opt.method || 'GET', headers: { ...headers(), 'Content-Type': 'application/json' }, body: opt.body ? JSON.stringify(opt.body) : undefined });
   const txt = await r.text(); let j; try { j = JSON.parse(txt); } catch { j = txt; }
   if (!r.ok) { const e = new Error(j.error || r.statusText); e.status = r.status; e.details = j.details; throw e; }
   return j;
@@ -38,6 +52,7 @@ export async function api(path, opt = {}) {
 const ICONS = {
   overview: 'M4 13h6V4H4zM14 20h6V11h-6zM4 20h6v-4H4zM14 8h6V4h-6z', worksheet: 'M4 5h16v14H4zM4 10h16M4 14.5h16M10 5v14', budget: 'M12 3v9l7 5M12 3a9 9 0 1 0 9 9',
   approvals: 'M5 12l5 5L20 7', scenario: 'M5 5v14M12 5v14M19 5v14M3 9h4M10 15h4M17 8h4', hr: 'M4 20h16M6 16v-5M12 16V5M18 16V9', fusion: 'M7 8l-4 4 4 4M17 8l4 4-4 4M14 5l-4 14', audit: 'M12 7v5l3 2M12 3a9 9 0 1 1-9 9M3 4v5h5',
+  comment: 'M4 5h16v11H9l-5 4z', upload: 'M12 16V5M7 9l5-5 5 5M5 20h14', model: 'M4 20V10M10 20V4M16 20v-7M21 20H3',
   error: 'M12 8v5M12 16.5v.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z', warn: 'M12 9v4M12 16.5v.01M12 4L2.5 20h19z', ok: 'M5 12l5 5L20 7', close: 'M6 6l12 12M18 6L6 18', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4', download: 'M12 4v11M7 11l5 5 5-5M5 20h14', columns: 'M4 5h16v14H4zM10 5v14M15 5v14', light: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4', dark: 'M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z',
 };
 export const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${ICONS[n] || ''}"/></svg>`;
@@ -91,14 +106,16 @@ export function initTooltips() {
 /* ---------------- feedback ---------------- */
 let toastT; export function toast(m) { const el = $('#toast'); el.textContent = m; el.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => (el.style.display = 'none'), 3500); }
 export function msg(text, err) { const m = $('#msg'); if (m) m.innerHTML = text ? `<span class="flag ${err ? 'error' : ''}">${err ? icon('error') : ''}${esc(text)}</span>` : ''; else if (text) toast(text); }
-export const report = (e) => { const d = (Array.isArray(e.details) ? e.details : []).slice(0, 3).map((x) => `${x.emp}: ${x.msg}`).join('; '); msg(e.message + (d ? ' — ' + d : ''), true); };
-/** Modal. Resolves null when cancelled, otherwise true or the text typed (when `field` is set). `body` is trusted HTML: escape inputs first. */
-export function ask({ title, body = '', ok, cancel = t('Cancel'), field, min = 0, danger, drawer }) {
+export const report = (e) => { const d = (Array.isArray(e.details) ? e.details : []).slice(0, 3).map((x) => `${x.emp}: ${flagMsg(x)}`).join('; '); msg(e.message + (d ? ' — ' + d : ''), true); };
+/** Modal. onOpen(dialog) can wire extra controls; show its problems in a .dlg-e element. Resolves null when cancelled, otherwise true or the text typed (when `field` is set). `body` is trusted HTML: escape inputs first. */
+export function ask({ title, body = '', ok, cancel = t('Cancel'), field, min = 0, danger, drawer, wide, onOpen }) {
   return new Promise((res) => {
-    const d = document.createElement('dialog'); d.className = drawer ? 'drawer' : ''; d.setAttribute('aria-labelledby', 'dlg-t');
+    const d = document.createElement('dialog'); d.className = drawer ? 'drawer' : wide ? 'wide' : ''; d.setAttribute('aria-labelledby', 'dlg-t');
     d.innerHTML = `<form method="dialog"><div class="dlg-h"><h2 id="dlg-t">${title}</h2><button class="icon" value="" formnovalidate aria-label="${t('Close')}">${icon('close')}</button></div><div class="dlg-b">${body}${field ? `<label class="fld">${field}<textarea rows="3" maxlength="500" required minlength="${min}"></textarea></label>` : ''}</div>${ok ? `<div class="dlg-f"><button class="sec" value="" formnovalidate>${cancel}</button><button value="ok" class="${danger ? 'danger' : ''}">${ok}</button></div>` : ''}</form>`;
     d.addEventListener('close', () => { const v = d.returnValue === 'ok' ? (field ? $('textarea', d).value.trim() : true) : null; d.remove(); res(v); });
     d.addEventListener('click', (e) => { if (e.target === d) d.close(''); });
+    if (onOpen) d.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); });   // Enter would press the close button
     document.body.append(d); d.showModal(); if (field) $('textarea', d).focus();
+    Promise.resolve(onOpen?.(d)).catch((e) => { const b = $('.dlg-e', d) || $('.dlg-b', d); b.insertAdjacentHTML('afterbegin', `<p class="flag error">${icon('error')}${esc(e.message)}</p>`); });
   });
 }

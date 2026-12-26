@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as svc from './service.js';
+import * as team from './team.js';
 import { HttpError } from './errors.js';
 import * as store from './store.js';
 
@@ -17,7 +18,8 @@ function authUser(req) {
   const id = req.headers['x-user'];   // header only: identities must not travel in URLs (logs, referers)
   const u = id && svc.userOf(String(id));
   if (!u) throw new HttpError(401, 'Unknown user');
-  return u;
+  const other = req.headers['x-acting-for'];
+  return other ? team.actAs(u, String(other)) : u;
 }
 
 const SEC = {
@@ -34,10 +36,10 @@ function rateOk(key, mult = 1) {
 }
 const routes = [];
 /** `slow` handlers wait for Fusion. They save as they go; everything else that changes data is one transaction. */
-const on = (method, pattern, fn, slow = false) => routes.push({ slow, method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn });
+const on = (method, pattern, fn, slow = false, maxBody = MAX_BODY) => routes.push({ slow, maxBody, method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn });
 
 on('GET', '/api/users', () => svc.users());
-on('GET', '/api/me', (c) => c.u);
+on('GET', '/api/me', (c) => team.me(c.u));
 on('GET', '/api/worksheet/:id', (c) => svc.getSheet(c.p.id, c.u));
 on('PUT', '/api/worksheet/:id/:emp', (c) => svc.setInput(c.p.id, c.p.emp, c.body, c.u));
 on('POST', '/api/worksheet/:id/apply-guidelines', (c) => svc.applyGuidelines(c.p.id, c.body, c.u));
@@ -47,6 +49,23 @@ on('POST', '/api/worksheet/:id/submit', (c) => svc.submit(c.p.id, c.u));
 on('POST', '/api/nodes/:id/approve', (c) => svc.approve(c.p.id, c.u, c.body));
 on('POST', '/api/nodes/:id/return', (c) => svc.sendBack(c.p.id, c.body.comment, c.u));
 on('POST', '/api/nodes/:id/reopen-subtree', (c) => svc.reopenSubtree(c.p.id, c.body.comment, c.u));
+on('GET', '/api/worksheet/:id/person/:emp', (c) => team.person(c.p.id, c.p.emp, c.u), true);
+on('POST', '/api/worksheet/:id/import', (c) => team.importRows(c.p.id, c.body, c.u));
+on('POST', '/api/worksheet/:id/model', (c) => team.applyModel(c.p.id, c.body, c.u));
+on('GET', '/api/worksheet/:id/comments', (c) => team.comments(c.p.id, c.u));
+on('POST', '/api/worksheet/:id/comments', (c) => team.addComment(c.p.id, c.body, c.u), false, 3 * 1024 * 1024);
+on('GET', '/api/files/:id', (c) => team.file(c.p.id, c.u));
+on('GET', '/api/models', (c) => team.models(c.u));
+on('POST', '/api/models', (c) => team.saveModel(c.body, c.u));
+on('DELETE', '/api/models/:id', (c) => team.deleteModel(c.p.id, c.u));
+on('POST', '/api/approvals/approve', (c) => team.approveMany(c.body, c.u));
+on('GET', '/api/delegations', (c) => team.delegations(c.u));
+on('GET', '/api/delegates', (c) => team.findDelegates(c.q.q, c.u));
+on('POST', '/api/delegations', (c) => team.delegate(c.body, c.u));
+on('DELETE', '/api/delegations/:id', (c) => team.endDelegation(c.p.id, c.u));
+on('GET', '/api/notices', (c) => team.notices(c.u));
+on('POST', '/api/notices/:id/read', (c) => team.readNotice(c.p.id, c.u));
+on('POST', '/api/reminders', (c) => team.remind(c.body, c.u));
 on('GET', '/api/budget/:id', (c) => svc.budgetView(c.p.id, c.u));
 on('PUT', '/api/budget/:id', (c) => svc.setBudget(c.p.id, c.body.children || {}, c.u, c.body.was));
 on('POST', '/api/pool', (c) => svc.setPool(c.body, c.u));
@@ -79,13 +98,14 @@ const server = http.createServer(async (req, res) => {
       if (!rateOk('u:' + who) || !rateOk('ip:' + req.socket.remoteAddress, 10)) { res.setHeader('Retry-After', '30'); return send(429, { error: 'Too many requests' }); }
       if (req.method !== 'GET') {
         const chunks = []; let size = 0;
-        for await (const ch of req) { size += ch.length; if (size > MAX_BODY) { res.setHeader('Connection', 'close'); res.once('finish', () => req.destroy()); return send(413, { error: 'Request body too large' }); } chunks.push(ch); }
+        for await (const ch of req) { size += ch.length; if (size > r.maxBody) { res.setHeader('Connection', 'close'); res.once('finish', () => req.destroy()); return send(413, { error: 'Request body too large' }); } chunks.push(ch); }
         const raw = Buffer.concat(chunks).toString(); body = raw ? JSON.parse(raw) : {};
         if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Body must be a JSON object');
       }
       const u = url.pathname === '/api/users' && process.env.AUTH_MODE !== 'oidc' ? null : authUser(req), run = () => r.fn({ u, p: url.pathname.match(r.re).groups || {}, q: Object.fromEntries(url.searchParams), body });
       const out = r.slow ? await run() : req.method === 'GET' ? run() : store.tx(run);
       if (url.pathname === '/api/fusion/hdl') return send(200, out.raw, 'text/plain');
+      if (out?.download) { res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(out.download)}`); return send(200, out.content, 'application/octet-stream'); }
       return send(200, out);
     } catch (e) {
       if (e instanceof HttpError) return send(e.code, { error: e.message, details: e.details });

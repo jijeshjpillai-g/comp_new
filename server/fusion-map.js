@@ -15,7 +15,7 @@ export const MAP = {
     f('gradeCode', 'workRelationships.0.assignments.0.GradeCode'), f('managerId', 'workRelationships.0.assignments.0.managers.0.ManagerPersonNumber'),
   ] },
   salary: { via: 'GET /salaries?expand=salarySimpleComponents', fields: [
-    f('salaryId', 'SalaryId', 'docs'), f('basisId', 'SalaryBasisId', 'docs'), f('basisName', 'SalaryBasisName', 'docs'), f('dateFrom', 'DateFrom', 'docs'), f('amount', 'SalaryAmount', 'docs'), f('currency', 'CurrencyCode', 'docs'), f('components', 'salarySimpleComponents', 'docs'),
+    f('salaryId', 'SalaryId', 'docs'), f('basisId', 'SalaryBasisId', 'docs'), f('basisName', 'SalaryBasisName', 'docs'), f('dateFrom', 'DateFrom', 'docs'), f('amount', 'SalaryAmount', 'docs'), f('currency', 'CurrencyCode', 'docs'), f('components', 'salarySimpleComponents', 'docs'), f('action', 'ActionCode', 'docs'),
   ] },
   /* ---- write: REST ---- */
   salaryPost: { via: 'POST /salaries', fields: [

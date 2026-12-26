@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 export class DataError extends Error {}
 const MIGRATIONS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'migrations');
 
-/* column, property, kind: s text · e text that reads back as '' · n number · b true/false · j JSON. The first column is the key. */
+/* column, property, kind: s text · e text that reads back as '' · n number · b true/false · j JSON · x file content. The first column is the key. */
 export const TABLES = {
   employees: [['employee_id', 'id', 's'], ['sort_order', 'order', 'n'], ['full_name', 'name', 'e'], ['full_name_ar', 'nameAr', 's'], ['job_title', 'title', 'e'], ['job_family', 'family', 'e'], ['grade', 'grade', 'n'], ['country', 'country', 'e'], ['legislation', 'legislation', 's'], ['currency', 'currency', 's'],
     ['gender', 'gender', 's'], ['nationality', 'nationality', 's'], ['manager_id', 'managerId', 'z'], ['division', 'division', 's'], ['brand', 'brand', 'e'], ['site', 'site', 'e'], ['range_mid', 'mid', 'n'], ['range_min', 'min', 'n'], ['range_max', 'max', 'n'], ['basic_salary', 'salary', 'n'], ['housing', 'housing', 'n'], ['transport', 'transport', 'n'], ['accommodation_provided', 'accommodationProvided', 'b'],
@@ -20,8 +20,13 @@ export const TABLES = {
   audit_log: [['audit_id', 'id', 'n'], ['logged_at', 'at', 's'], ['user_id', 'byId', 's'], ['user_name', 'by', 's'], ['action_code', 'action', 's'], ['detail_json', 'detail', 'j']],
   fusion_loads: [['load_id', 'id', 'n'], ['started_at', 'at', 's'], ['started_by', 'by', 's'], ['load_mode', 'mode', 's'], ['load_status', 'status', 's'], ['sent', 'sent', 'n'], ['accepted', 'accepted', 'n'], ['rejected', 'failed', 'n'], ['needs_file', 'needsHdl', 'n']],
   fusion_lines: [['line_key', 'key', 's'], ['employee_id', 'employeeId', 's'], ['change_type', 'type', 's'], ['line_status', 'status', 's'], ['error_text', 'error', 's'], ['payload_json', 'payload', 'j'], ['attempts', 'attempts', 'n'], ['sent_at', 'sentAt', 's'], ['fusion_ref', 'ref', 's']],
+  delegations: [['delegation_id', 'id', 'n'], ['from_id', 'from', 's'], ['to_id', 'to', 's'], ['starts_on', 'start', 's'], ['ends_on', 'end', 's'], ['created_at', 'at', 's'], ['ended_at', 'endedAt', 's']],
+  notices: [['notice_id', 'id', 'n'], ['recipient_id', 'to', 's'], ['notice_kind', 'kind', 's'], ['manager_id', 'mgrId', 's'], ['sent_by', 'by', 's'], ['sent_at', 'at', 's'], ['read_at', 'readAt', 's']],
+  worksheet_comments: [['comment_id', 'id', 'n'], ['manager_id', 'mgrId', 's'], ['employee_id', 'empId', 's'], ['author_id', 'byId', 's'], ['author_name', 'by', 's'], ['comment_text', 'text', 's'], ['written_at', 'at', 's'], ['file_name', 'file', 's'], ['file_bytes', 'size', 'n']],
+  comment_files: [['comment_id', 'id', 'n'], ['content', 'content', 'x']],
+  saved_models: [['model_id', 'id', 'n'], ['owner_id', 'owner', 's'], ['model_name', 'name', 's'], ['is_shared', 'shared', 'b'], ['definition_json', 'def', 'j'], ['created_at', 'at', 's']],
 };
-const pack = (v, kind) => (v === undefined || v === null || v === '' ? null : kind === 'b' ? Number(v) : kind === 'j' ? JSON.stringify(v) : kind === 'n' ? v : String(v));
+const pack = (v, kind) => (v === undefined || v === null || v === '' ? null : kind === 'b' ? Number(v) : kind === 'j' ? JSON.stringify(v) : kind === 'n' || kind === 'x' ? v : String(v));
 const values = (cols, o) => cols.map(([, prop, kind]) => { const i = prop.indexOf('.'); return pack(i < 0 ? o[prop] : o[prop.slice(0, i)]?.[prop.slice(i + 1)], kind); });
 function unpack(cols, row) {
   const o = {};
@@ -66,6 +71,7 @@ export async function openDb(file) {
   };
   return {
     all: (t, order) => sql(`SELECT * FROM ${t}${order ? ` ORDER BY ${order}` : ''}`).all().map((r) => unpack(TABLES[t], r)),
+    file: (id) => { const r = sql('SELECT content FROM comment_files WHERE comment_id = ?').get(id); return r && Buffer.from(r.content); },
     recentAudit(n) { const top = sql('SELECT MAX(audit_id) AS top FROM audit_log').get().top || 0; return { top, rows: sql('SELECT * FROM audit_log WHERE audit_id > ? ORDER BY audit_id DESC').all(top - n).map((r) => unpack(TABLES.audit_log, r)) }; },
     /** All or nothing. */
     write(fn) { db.exec('BEGIN IMMEDIATE'); try { fn(h); db.exec('COMMIT'); } catch (e) { try { db.exec('ROLLBACK'); } catch { /* already rolled back */ } throw e; } },

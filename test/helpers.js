@@ -13,8 +13,8 @@ export async function startServer(port, env = {}) {
   const t0 = Date.now();
   await new Promise((res, rej) => { const late = setTimeout(() => rej(new Error('server start timeout')), 20000); proc.stdout.on('data', (d) => { if (String(d).includes('running')) { clearTimeout(late); res(); } }); proc.on('exit', (c) => { clearTimeout(late); rej(new Error('server exited ' + c)); }); });
   const base = `http://127.0.0.1:${port}`;
-  const call = async (user, method, p, body) => {
-    const r = await fetch(base + '/api' + p, { method, headers: { 'X-User': user, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) });
+  const call = async (user, method, p, body, extra = {}) => {
+    const r = await fetch(base + '/api' + p, { method, headers: { 'X-User': user, 'Content-Type': 'application/json', ...extra }, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) });
     const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; }
     return { status: r.status, body: j, headers: r.headers };
   };

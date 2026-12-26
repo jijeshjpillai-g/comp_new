@@ -7,7 +7,7 @@
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
     "dev": "node --disable-warning=ExperimentalWarning --watch server/index.js",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
-    "qa": "node test/qa/ui.mjs",
+    "qa": "node test/qa/run.mjs",
     "bench": "node --disable-warning=ExperimentalWarning scripts/bench.mjs",
     "test:all": "npm test && npm run qa && npm run bench",
     "reseed": "node --disable-warning=ExperimentalWarning -e \"import('./server/store.js').then(m=>m.reset())\""

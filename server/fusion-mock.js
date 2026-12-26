@@ -19,13 +19,24 @@ const no = (m) => reply(400, m);
 const component = (code, amount) => ({ ComponentCode: code, Amount: amount });
 const salaryNow = (e) => { const parts = [['BASIC', e.salary], ['HOUSING', e.housing], ['TRANSPORT', e.transport]].filter(([, v]) => v > 0);
   return { SalaryId: 500000000000000 + Number(e.fusion.assignmentId % 1e9), AssignmentId: e.fusion.assignmentId, SalaryBasisId: SALARY_BASIS_ID[e.country], SalaryBasisName: `${e.country} Annual Salary`, DateFrom: e.lastIncreaseDate, DateTo: '4712-12-31', SalaryAmount: roundAmt(parts.reduce((a, [, v]) => a + v, 0), e.currency), CurrencyCode: e.currency, MultipleComponents: 'Y', salarySimpleComponents: parts.map(([c, v]) => component(c, v)) }; };
+/** Invented past salaries: a yearly review of 2–6% back to the hire date, always the same for the same person. */
+function salaryPast(e) {
+  const out = [], now = salaryNow(e); let from = e.lastIncreaseDate, f = 1;
+  for (let i = 0; i < 5 && from > e.hireDate; i++) {
+    f /= 1.02 + (hash(e.id, 17 + i) % 5) / 100; const d = new Date(from + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - 12); const next = d.toISOString().slice(0, 10); from = i === 4 || next < e.hireDate ? e.hireDate : next;
+    const parts = now.salarySimpleComponents.map((c) => component(c.ComponentCode, roundAmt(c.Amount * f, e.currency)));
+    out.push({ ...now, SalaryId: now.SalaryId + (i + 1) * 1e9, DateFrom: from, ActionCode: from === e.hireDate ? 'HIRE' : 'CHANGE_SALARY', SalaryAmount: roundAmt(parts.reduce((a, c) => a + c.Amount, 0), e.currency), salarySimpleComponents: parts });
+  }
+  return [{ ...now, ActionCode: e.lastIncreaseDate <= e.hireDate ? 'HIRE' : 'CHANGE_SALARY' }, ...out];
+}
 const workerRecord = (e) => ({
   PersonId: e.fusion.personId, PersonNumber: e.fusion.personNumber, names: [{ DisplayName: e.name, LegislationCode: e.country }], legislativeInfo: [{ LegislationCode: e.country, Gender: e.gender }],
   workRelationships: [{ LegislationCode: e.country, StartDate: e.hireDate, WorkerType: 'E', PrimaryFlag: true, assignments: [{ AssignmentId: e.fusion.assignmentId, AssignmentNumber: e.fusion.assignmentNumber, AssignmentName: e.title, GradeCode: 'G' + e.grade, PrimaryFlag: true, managers: e.managerId ? [{ ManagerPersonNumber: e.managerId.replace(/^E/, ''), ManagerType: 'LINE_MANAGER' }] : [] }] }],
 });
 
 /** About 1 line in 40, always the same ones, so a retry of the same case behaves the same way. */
-const unlucky = (id, salt) => { let h = salt; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 40 === 0; };
+const unlucky = (id, salt) => hash(id, salt) % 40 === 0;
+function hash(id, salt) { let h = salt; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; }
 /** Counts a write. Returns a function that delivers (or loses) the reply. */
 function arrive() {
   run.seen++;
@@ -63,7 +74,7 @@ export async function request(method, path, body) {
   if (method === 'GET' && what === '/workers') { const off = Number(q.get('offset') || 0), n = Number(q.get('limit') || 25); return reply(200, { items: emps.slice(off, off + n).map(workerRecord), count: n, hasMore: off + n < emps.length, limit: n, offset: off }); }
   if (method === 'GET' && what === '/salaries') {
     const id = Number(/AssignmentId=(\d+)/.exec(q.get('q'))?.[1]), from = /DateFrom=([\d-]+)/.exec(q.get('q'))?.[1], e = byAssignment.get(id);
-    const all = e ? [...[...held].filter(([k]) => from && k === `${id}|${from}`).map(([, r]) => r), ...(from ? [] : [salaryNow(e)])] : []; return reply(200, { items: all, hasMore: false });
+    const all = e ? [...[...held].filter(([k]) => from && k === `${id}|${from}`).map(([, r]) => r), ...(from ? [] : salaryPast(e))].slice(0, Number(q.get('limit') || 25)) : []; return reply(200, { items: all, hasMore: false });
   }
   if (method !== 'POST') return reply(404, 'Not found');
   const a = arrive(); if (a.refuse) return a.refuse;
