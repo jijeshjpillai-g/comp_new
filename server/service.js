@@ -103,7 +103,7 @@ function sheetFor(mgrId, u) {
     const { e, input, r, flags } = row(t.byId.get(id));
     const g = E.guidelineFor(s.cycle.matrix, e);
     return {
-      id: e.id, name: e.name, nameAr: e.nameAr, title: e.title, family: e.family, grade: e.grade, country: e.country, gender: e.gender, nationality: e.nationality, housing: e.housing || 0, transport: e.transport || 0, totalCash: E.round2(e.salary + (e.housing || 0) + (e.transport || 0)), totalCashAfter: E.round2(r.newSalary + (e.housing || 0) + (e.transport || 0) + (r.allowDelta || 0)), site: e.site, perf: e.perf, potential: e.potential,
+      id: e.id, name: e.name, nameAr: e.nameAr, title: e.title, family: e.family, grade: e.grade, country: e.country, gender: e.gender, nationality: e.nationality, housing: e.housing || 0, transport: e.transport || 0, totalCash: E.roundAmt(e.salary + (e.housing || 0) + (e.transport || 0), e.currency), totalCashAfter: E.roundAmt(r.newSalary + (e.housing || 0) + (e.transport || 0) + (r.allowDelta || 0), e.currency), site: e.site, perf: e.perf, potential: e.potential,
       isManager: t.isMgr(e.id), eligible: e.eligible, ineligibleReason: e.ineligibleReason, hireDate: e.hireDate, lastIncreaseDate: e.lastIncreaseDate,
       currency: e.currency || s.cycle.currency, fx: e.fx || 1, salaryBase: E.round2(E.salB(e)), salary: e.salary, min: e.min, mid: e.mid, max: e.max, marketP50: e.marketP50,
       compa: E.round2(E.compaRatio(e)), penetration: E.round2(E.rangePenetration(e) * 100), marketRatio: E.round2(e.salary / e.marketP50),
@@ -390,7 +390,7 @@ export function dashboard(scopeId, u) {
   const t = T(), s = S(); const ids = t.subtree(scopeId); const emps = ids.map((i) => t.byId.get(i)).filter((e) => e.eligible);
   const touchedNode = (e) => S().inputs[e.id] || ['submitted', 'approved'].includes(statusOf(e.managerId));
   const f = globalFactor();
-  const eff = (e) => { if (touchedNode(e)) return row(e).r; const inc = (e.salary * E.guidelineFor(s.cycle.matrix, e, f)[1]) / 100, incB = (inc * allowLoad(e)) / (e.fx || 1); return { ...row(e).r, newSalary: e.salary + inc, recurring: E.round2(inc), cost: E.round2(inc), recurringBase: E.round2(incB), costBase: E.round2(incB) }; };
+  const eff = (e) => { if (touchedNode(e)) return row(e).r; const inc = (e.salary * E.guidelineFor(s.cycle.matrix, e, f)[1]) / 100, incB = (inc * allowLoad(e)) / (e.fx || 1); return { ...row(e).r, newSalary: e.salary + inc, recurring: E.roundAmt(inc, e.currency), cost: E.roundAmt(inc, e.currency), recurringBase: E.round2(incB), costBase: E.round2(incB) }; };
   const payroll = emps.reduce((a, e) => a + E.salB(e), 0);
   const planned = spendOf(ids), projected = projectedCost(scopeId);
   const perf = [1, 2, 3, 4, 5].map((p) => {

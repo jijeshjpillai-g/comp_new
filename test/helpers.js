@@ -11,14 +11,15 @@ export async function startServer(port, env = {}) {
   const data = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cf-')), 'state.json');
   const proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(port), COMPFLOW_DATA: data, RATE_LIMIT_PER_MIN: '10000000', ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
   const t0 = Date.now();
-  await new Promise((res, rej) => { proc.stdout.on('data', (d) => String(d).includes('running') && res()); proc.on('exit', (c) => rej(new Error('server exited ' + c))); setTimeout(() => rej(new Error('server start timeout')), 20000); });
+  await new Promise((res, rej) => { const late = setTimeout(() => rej(new Error('server start timeout')), 20000); proc.stdout.on('data', (d) => { if (String(d).includes('running')) { clearTimeout(late); res(); } }); proc.on('exit', (c) => { clearTimeout(late); rej(new Error('server exited ' + c)); }); });
   const base = `http://127.0.0.1:${port}`;
   const call = async (user, method, p, body) => {
     const r = await fetch(base + '/api' + p, { method, headers: { 'X-User': user, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) });
     const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; }
     return { status: r.status, body: j, headers: r.headers };
   };
-  const stop = () => new Promise((res) => { if (proc.exitCode !== null) return res(); proc.once('exit', res); proc.kill(); });
+  // A killed process has a signalCode and no exitCode (always so on Windows), so check both or a second stop() waits forever.
+  const stop = () => new Promise((res) => { if (proc.exitCode !== null || proc.signalCode !== null) return res(); proc.once('exit', res); proc.kill(); });
   return { base, call, stop, data, startMs: Date.now() - t0 };
 }
 export const ids = async (call) => {

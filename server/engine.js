@@ -18,6 +18,11 @@ export const DEFAULT_MATRIX = {
   1: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]],
 };
 
+const DECIMALS = { KWD: 3, BHD: 3, OMR: 3 };
+export const decimals = (cur) => DECIMALS[cur] ?? 2;
+/** Round a pay amount to its currency's decimals, halves away from zero. toPrecision drops binary noise (4305 × 4.1% is stored as 176.50499…). */
+export function roundAmt(n, cur) { const f = 10 ** decimals(cur); return (Math.sign(n) * Math.round(Number((Math.abs(n) * f).toPrecision(13)))) / f; }
+/** Percentages, ratios and base-currency (AED) roll-ups. */
 export const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 /** Salary expressed in the cycle base currency (e.fx = local units per 1 base unit, stamped by the store). */
 export const salB = (e) => e.salary / (e.fx || 1);
@@ -43,26 +48,27 @@ export function fitFactor(emps, matrix, budget) {
  */
 export function computeRow(e, input = {}, ctx) {
   const merit = Number(input.merit || 0);
-  const lump = Number(input.lump || 0);
+  const amt = (n) => roundAmt(n, e.currency);
+  const lump = amt(Number(input.lump || 0));
   const promoTo = input.promoTo ? Number(input.promoTo) : null;
-  const meritAmt = round2((e.salary * merit) / 100);
+  const meritAmt = amt((e.salary * merit) / 100);
   let salaryAfterMerit = e.salary + meritAmt;
   let promoAmt = 0, newMin = e.min, newMid = e.mid, newMax = e.max, newGrade = e.grade;
   if (promoTo && promoTo > e.grade && Number.isFinite(ctx.gradeMid(promoTo))) {
     const r = ctx.gradeMid(promoTo) / ctx.gradeMid(e.grade);
-    newMin = round2(e.min * r); newMid = round2(e.mid * r); newMax = round2(e.max * r); newGrade = promoTo;
+    newMin = amt(e.min * r); newMid = amt(e.mid * r); newMax = amt(e.max * r); newGrade = promoTo;
     const byPct = salaryAfterMerit * (1 + Number(input.promoPct || 0) / 100);
     const target = Math.max(byPct, newMin); // never below new range minimum
-    promoAmt = round2(target - salaryAfterMerit);
+    promoAmt = amt(target - salaryAfterMerit);
   }
-  const newSalary = round2(salaryAfterMerit + promoAmt);
-  const recurring = round2(meritAmt + promoAmt);
+  const newSalary = amt(salaryAfterMerit + promoAmt);
+  const recurring = amt(meritAmt + promoAmt);
   // Merit/promotion apply to BASIC. When allowances are linked to basic (cycle.allowanceLinked) they rise proportionally.
   const allowTot = (e.housing || 0) + (e.transport || 0);
-  const allowDelta = ctx.cycle?.allowanceLinked && allowTot && e.salary ? round2((recurring * allowTot) / e.salary) : 0;
+  const allowDelta = ctx.cycle?.allowanceLinked && allowTot && e.salary ? amt((recurring * allowTot) / e.salary) : 0;
   return {
     merit, meritAmt, promoAmt, lump, newGrade, newSalary, newMin, newMid, newMax,
-    recurring, allowDelta, cost: round2(recurring + allowDelta + lump), recurringBase: round2((recurring + allowDelta) / (e.fx || 1)), costBase: round2((recurring + allowDelta + lump) / (e.fx || 1)),
+    recurring, allowDelta, cost: amt(recurring + allowDelta + lump), recurringBase: round2((recurring + allowDelta) / (e.fx || 1)), costBase: round2((recurring + allowDelta + lump) / (e.fx || 1)),
     totalPct: round2((recurring / e.salary) * 100),
     newCompa: round2(newSalary / newMid),
   };

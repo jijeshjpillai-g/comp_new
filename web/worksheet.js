@@ -1,5 +1,5 @@
 // Manager worksheet: frozen name column, live budget, filters, column chooser, details drawer, in-place saves.
-import { $, $$, app, api, t, esc, nm, fmt, ltr, pct, chip, meter, tw, head, icon, rangeBar, toast, msg, report, ask, pref, day } from './ui.js';
+import { $, $$, app, api, t, esc, nm, fmt, money, ltr, pct, chip, meter, tw, head, icon, rangeBar, toast, msg, report, ask, pref, day } from './ui.js';
 
 let sheet = null, queue = Promise.resolve();
 const view = { q: '', perf: '', only: '', sort: '', dir: 1 };
@@ -92,12 +92,12 @@ function save(el) {
 const rowOf = (el) => sheet.rows.find((r) => r.id === el.closest('tr').dataset.id);
 const fact = (l, v) => `<div><dt>${t(l)}</dt><dd>${v}</dd></div>`;
 function detail(r) {
-  const n = r.result, cur = `<small>${esc(r.currency)}</small>`;
+  const n = r.result, cur = `<small>${esc(r.currency)}</small>`, m = (x) => money(x, r.currency);
   ask({ drawer: true, title: nm(r), body: `<p class="sub">${esc(r.title)} · G${r.grade} · ${esc(r.id)}</p>
     ${r.flags.length ? `<div class="alerts">${r.flags.map((f) => `<div class="flag ${esc(f.severity)}">${icon(f.severity === 'error' ? 'error' : 'warn')}${esc(f.msg)}</div>`).join('')}</div>` : ''}
     <h3>${t('Position in range')}</h3>${rangeBar(r)}<div class="legend"><span><i class="b0"></i>${t('Before')}</span><span><i class="b1"></i>${t('After')}</span></div>
     <dl>${fact('Pay range', `${ltr(`${fmt(r.min)} – ${fmt(r.mid)} – ${fmt(r.max)}`)} ${cur}`)}${fact('Compa', ltr(`${r.compa} → ${n.newCompa}`))}${fact('Market median (P50)', `${fmt(r.marketP50)} ${cur}`)}${fact('Pay vs market', pct(r.marketRatio * 100, 0))}</dl>
-    <h3>${t('Pay change')}</h3><dl>${fact('Basic', `${fmt(r.salary)} ${cur}`)}${fact('Merit', `${fmt(n.meritAmt)} (${pct(n.merit)})`)}${fact('Promotion', n.promoAmt ? `${fmt(n.promoAmt)} (G${n.newGrade})` : '–')}${fact('Lump', n.lump ? fmt(n.lump) : '–')}${fact('New basic', `<b>${fmt(n.newSalary)}</b> ${cur}`)}${fact('Allowances', `${fmt(r.housing + r.transport)} ${cur}`)}${fact('Total cash', `${fmt(r.totalCashAfter)} ${cur}`)}</dl>
+    <h3>${t('Pay change')}</h3><dl>${fact('Basic', `${m(r.salary)} ${cur}`)}${fact('Merit', `${m(n.meritAmt)} (${pct(n.merit)})`)}${fact('Promotion', n.promoAmt ? `${m(n.promoAmt)} (G${n.newGrade})` : '–')}${fact('Lump', n.lump ? m(n.lump) : '–')}${fact('New basic', `<b>${m(n.newSalary)}</b> ${cur}`)}${fact('Allowances', `${m(r.housing + r.transport + (n.allowDelta || 0))} ${cur}`)}${fact('Total cash', `${m(r.totalCashAfter)} ${cur}`)}</dl>
     <h3>${t('Context')}</h3><dl>${fact('Perf', r.perf)}${fact('Potential', esc(t(r.potential)))}${fact('Guideline', `${ltr(`${r.guideline.min}–${r.guideline.max}%`)} · ${t('Target')} ${pct(r.guideline.target)}`)}${fact('Hired', day(r.hireDate))}${fact('Last increase', day(r.lastIncreaseDate))}${fact('Nationality', esc(t(r.nationality)))}${fact('Note', esc(r.input.note || '–'))}</dl>` });
 }
 /** Text cells starting with = + - @ would run as formulas in Excel, so neutralise them. */

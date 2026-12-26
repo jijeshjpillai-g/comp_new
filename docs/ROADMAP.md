@@ -1,6 +1,6 @@
 # CompFlow roadmap: closing the gap to best-in-class
 
-Written 2026-12-26. Phase 1 is built. Phases 0 and 2–7 are proposed.
+Written 2026-12-26. Phases 0 and 1 are built, apart from the Arabic review. Phases 2–7 are proposed.
 
 **Agreed 2026-12-26**
 - Phases 0–6 are a proof of concept on synthetic data, with Oracle Fusion mocked.
@@ -56,11 +56,12 @@ Compared with Oracle Workforce Compensation (Redwood), SAP SuccessFactors Compen
 
 Size is relative: S, M, L. Each phase ends with the gate in section 4.
 
-### Phase 0: Stabilise (S)
-- `npm test` hangs on Windows because `stop()` in `test/helpers.js` waits for a process that has already exited.
-- On Windows a force-killed server loses edits from about the last second. Phase 2 removes the cause; until then the persistence test needs a graceful stop.
-- KWD, BHD and OMR are calculated to 2 decimals and need 3.
-- A native Arabic speaker reviews all Arabic text.
+### Phase 0: Stabilise (done, except the Arabic review)
+- ✅ `npm test` no longer hangs on Windows, and test servers no longer hold each file open for 20 seconds.
+- ✅ Pay amounts round half up to the currency's decimals: 3 for KWD, BHD and OMR, 2 otherwise. The Fusion export adds up exactly to the approved cost. Payroll still needs to confirm the rule.
+- ✅ The restart test waits for the save the app promises, about 1 second after an edit.
+- ⬜ A native Arabic speaker reviews all Arabic text.
+- Still open until Phase 2: a server that is force-killed on Windows loses edits from about the last second, and one killed while it is writing could damage the data file.
 
 ### Phase 1: Interface upgrade (done)
 Theme based on landmarkgroup.com (`docs/DESIGN.md`), sidebar layout, light and dark modes, rebuilt worksheet, charts with table views, approval queue, HR settings, and scenario comparison. Arabic and mobile are covered throughout.
@@ -72,6 +73,7 @@ Everything later is built on this, so it comes before new features.
 - Save each edit in a transaction, and make the audit log append-only
 - Extend the Fusion mock: realistic worker, salary and element data, plus rejected and partly failed loads
 - Record every assumed Fusion field in one mapping file, marked unverified, to check in Phase 7
+- Fix two Fusion gaps found in Phase 0: the REST call sends basic pay where the file load sends basic plus allowances, and the "total recurring" figure adds different currencies together
 - *Done when* two people can edit at once without losing work, a forced restart loses nothing that was confirmed as saved, and the 26,000-employee limits still hold.
 
 ### Phase 3: Manager and approver productivity (M)

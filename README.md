@@ -23,11 +23,11 @@ Zero runtime dependencies (Node ≥ 20). Run: `npm start` (or `npm run dev` to r
 - Fusion adapter: `FUSION_MODE=mock` (default) or `live`; HDL `Assignment.dat`, `Salary.dat`, `ElementEntry.dat`; REST `POST /salaries`
 
 ## Scripts
-`npm test` (56 tests: engine, domain invariants, regression, security, performance, full cycle) · `npm run qa` (browser QA: personas × routes × en/ar × desktop/mobile, axe, XSS) · `npm run bench` (26k). QA plan and skills: `docs/QA_PLAN.md`; results: `docs/QA_REPORT.md`.
+`npm test` (61 tests: engine, domain invariants, regression, security, performance, full cycle) · `npm run qa` (browser QA: personas × routes × en/ar × desktop/mobile, axe, XSS) · `npm run bench` (26k). QA plan and skills: `docs/QA_PLAN.md`; results: `docs/QA_REPORT.md`.
 
 ## Caveats (read before production)
 - **Fusion field names/HDL attributes are unverified against a real tenant** – validate with your pod's REST describe and HDL templates.
 - Demo auth is an `X-User` header (spoofable). `AUTH_MODE=oidc` intentionally fails closed (501) until a token verifier is wired in.
 - Rate/body limits are per-process; FX rates are maintained manually (pegged currencies); accessibility was checked with automated tools only; Arabic UI text is unreviewed by a native speaker.
-- KWD/BHD/OMR (3-decimal currencies) are held to 2 decimals in calculations – needs a payroll-grade rounding rule before go-live.
+- Pay amounts round half up to the currency's decimals (3 for KWD, BHD and OMR, 2 otherwise). Confirm this rule with payroll before go-live.
 - State is a JSON file (`data/state.json`, ~18 MB at 26k, written ~1 s after edits); swap `server/store.js` for a database for multi-user deployment.

@@ -17,8 +17,6 @@ export const NATIONALISATION_TARGET = { AE: 0.10, SA: 0.35, QA: 0.15, KW: 0.25, 
 export const GRADE_MID = { 1: 24000, 2: 30000, 3: 42000, 4: 60000, 5: 84000, 6: 120000, 7: 180000, 8: 300000, 9: 600000 };
 // local currency units per 1 AED (pegs: USD 3.6725; SAR 3.75; QAR 3.64; KWD ~0.307; BHD 0.376; OMR 0.3845)
 export const FX = { AED: 1, SAR: 1.0208, QAR: 0.991, KWD: 0.0835, BHD: 0.1024, OMR: 0.1047 };
-const DEC = { KWD: 3, BHD: 3, OMR: 3 };
-export const decimals = (cur) => DEC[cur] ?? 2;
 
 const FAM = { 'Store Operations': 1.0, Merchandising: 1.1, Technology: 1.25, Finance: 1.05, People: 1.0, Marketing: 1.05, 'Supply Chain': 0.95, Hospitality: 0.95, 'E-commerce': 1.2, Legal: 1.15, Executive: 1 };
 const HQ_FAMILIES = ['Merchandising', 'Marketing', 'Finance', 'Supply Chain'];

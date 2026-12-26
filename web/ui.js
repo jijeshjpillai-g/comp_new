@@ -15,6 +15,8 @@ export const t = (s) => (app.lang === 'ar' ? AR[s] ?? s : s);
 const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });   // Latin digits in both languages (common in GCC business UIs)
 const cf = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 export const fmt = (n) => (n == null ? '–' : nf.format(Math.round(n)));
+/** Exact pay amount in its own currency: 3 decimals for KWD, BHD and OMR, 2 otherwise (same rule as server/engine.js). */
+export const money = (n, cur) => { if (n == null) return '–'; const d = ['KWD', 'BHD', 'OMR'].includes(cur) ? 3 : 2; return Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); };
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 /** Keep compound numeric values (ranges, dates, signed numbers) in logical order inside RTL text. */
 export const ltr = (x) => `<bdi dir="ltr">${x}</bdi>`;

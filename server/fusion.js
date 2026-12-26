@@ -6,6 +6,8 @@
 // NOTE: field names follow Oracle's published REST resources (workers, salaries) for 11.13.18.05 but have NOT
 // been exercised against a live tenant - validate with your pod's REST describe endpoints before go-live.
 // The Assignment/ElementEntry HDL attribute lists are likewise UNVERIFIED.
+import { decimals, roundAmt } from './engine.js';
+
 const MODE = process.env.FUSION_MODE || 'mock';
 const BASE = process.env.FUSION_BASE_URL || '';
 const API = '/hcmRestApi/resources/11.13.18.05';
@@ -59,17 +61,20 @@ export function buildChanges(emps, results, cycle) {
     const e = byId.get(r.id); if (!e) continue;
     const base = { employeeId: e.id, name: e.name, dateFrom: cycle.effectiveDate, assignmentNumber: e.fusion.assignmentNumber, assignmentId: e.fusion.assignmentId, currency: e.currency || cycle.currency, legislation: e.legislation || e.country || '' };
     if (r.newGrade !== e.grade) out.push({ ...base, type: 'ASSIGNMENT', actionCode: 'PROMOTION', oldGrade: gradeName(e.grade), newGrade: gradeName(r.newGrade) });
-    if (r.recurring > 0) out.push({ ...base, type: 'SALARY', actionCode: r.newGrade !== e.grade ? 'PROMOTION' : 'CHANGE_SALARY', oldSalary: e.salary, newSalary: r.newSalary, salaryBasisName: e.fusion.salaryBasisName, salaryBasisId: e.fusion.salaryBasisId, components: { basic: r.newSalary, housing: E_(e.housing, r, e), transport: E_(e.transport, r, e) } });
+    if (r.recurring > 0) out.push({ ...base, type: 'SALARY', actionCode: r.newGrade !== e.grade ? 'PROMOTION' : 'CHANGE_SALARY', oldSalary: e.salary, newSalary: r.newSalary, salaryBasisName: e.fusion.salaryBasisName, salaryBasisId: e.fusion.salaryBasisId, components: { basic: r.newSalary, ...allowances(e, r) } });
     if (r.lump > 0) out.push({ ...base, type: 'LUMP_SUM', element: LUMP_ELEMENT, amount: r.lump });
   }
   return out;
 }
 
 const d = (s) => s.replaceAll('-', '/');
-// allowance after the cycle: unchanged unless linked to basic (then scaled by the basic increase ratio)
-function E_(amt, r, e) { return Math.round(((amt || 0) * (r.allowDelta ? r.newSalary / e.salary : 1)) * 1000) / 1000; }
-const DEC = { KWD: 3, BHD: 3, OMR: 3 };
-const amt = (x, cur) => Number(x).toFixed(DEC[cur] ?? 2);
+/** Allowances after the cycle. When linked to basic, the approved increase (allowDelta) is split by size and transport takes the remainder, so the parts always add up to the approved cost. */
+function allowances(e, r) {
+  const h = e.housing || 0, tr = e.transport || 0, up = r.allowDelta || 0; if (!up) return { housing: h, transport: tr };
+  const toHousing = tr ? roundAmt((up * h) / (h + tr), e.currency) : up;
+  return { housing: roundAmt(h + toHousing, e.currency), transport: roundAmt(tr + up - toHousing, e.currency) };
+}
+const amt = (x, cur) => roundAmt(Number(x), cur).toFixed(decimals(cur));
 const COMPONENTS = (process.env.FUSION_SALARY_COMPONENTS || 'Y') !== 'N';
 /**
  * HCM Data Loader files (bulk, asynchronous). Zip and upload via Data Exchange > Import and Load Data.
