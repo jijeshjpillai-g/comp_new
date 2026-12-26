@@ -1,19 +1,21 @@
 // CompFlow SPA – vanilla JS modules, hash-routed, English/Arabic (RTL). Persona is sent as X-User (demo auth).
-import { $, $$, app, api, t, esc, nm, icon, pref, report, initTooltips } from './ui.js';
+import { $, $$, app, api, t, esc, nm, icon, pref, report, initTooltips, watchTables } from './ui.js';
 import * as P from './pages.js';
 import * as W from './worksheet.js';
 import * as Team from './team.js';
+import * as I from './insights.js';
 
 const q = new URLSearchParams(location.search);
 if (q.get('as')) pref.set('user', q.get('as'));
 if (q.get('lang')) { app.lang = q.get('lang') === 'ar' ? 'ar' : 'en'; pref.set('lang', app.lang); }
 if (q.get('as') || q.get('lang')) history.replaceState(null, '', location.pathname + location.hash);
 
-const PAGES = { ...P.PAGES, worksheet: W.worksheetPage }, ACTIONS = { ...P.ACTIONS, ...W.ACTIONS, ...Team.ACTIONS };
+const PAGES = { ...P.PAGES, ...I.PAGES, worksheet: W.worksheetPage }, ACTIONS = { ...P.ACTIONS, ...W.ACTIONS, ...Team.ACTIONS, ...I.ACTIONS };
+/** On a phone the first four are always visible; the rest are under More. */
 const NAV = {
-  manager: [['overview', 'Overview'], ['worksheet', 'Worksheet'], ['budget', 'Budget'], ['approvals', 'Approvals'], ['scenario', 'Scenarios']],
-  exec: [['overview', 'Overview'], ['budget', 'Budget'], ['approvals', 'Approvals'], ['scenario', 'Scenarios'], ['hr', 'Cycle & Governance']],
-  hr: [['overview', 'Overview'], ['hr', 'HR Cockpit'], ['worksheet', 'Worksheet'], ['budget', 'Budget'], ['approvals', 'Approvals'], ['scenario', 'Scenarios'], ['fusion', 'Fusion'], ['audit', 'Audit']],
+  manager: [['overview', 'Overview'], ['worksheet', 'Worksheet'], ['approvals', 'Approvals'], ['budget', 'Budget'], ['calibration', 'Calibration'], ['scenario', 'Scenarios']],
+  exec: [['overview', 'Overview'], ['approvals', 'Approvals'], ['budget', 'Budget'], ['equity', 'Pay equity'], ['calibration', 'Calibration'], ['scenario', 'Scenarios'], ['hr', 'Cycle & Governance']],
+  hr: [['overview', 'Overview'], ['hr', 'HR Cockpit'], ['worksheet', 'Worksheet'], ['approvals', 'Approvals'], ['budget', 'Budget'], ['calibration', 'Calibration'], ['equity', 'Pay equity'], ['market', 'Market and ranges'], ['scenario', 'Scenarios'], ['fusion', 'Fusion'], ['audit', 'Audit']],
   board: [['overview', 'Overview'], ['approvals', 'Approvals'], ['hr', 'Governance'], ['audit', 'Audit']],
 };
 /** Pages reachable by link but not in the menu (approvers open worksheets read-only; managers cannot). */
@@ -29,7 +31,7 @@ function markTheme() {
 function applyLang() {
   document.documentElement.lang = app.lang; document.documentElement.dir = app.lang === 'ar' ? 'rtl' : 'ltr';
   $$('[data-i]').forEach((el) => (el.textContent = t(el.dataset.i)));
-  $('#lang').value = app.lang; $('#lang').setAttribute('aria-label', t('Language')); $('#persona').setAttribute('aria-label', t('Switch persona')); $('#nav').setAttribute('aria-label', t('Main')); $('#theme').setAttribute('aria-label', t('Theme')); markTheme();
+  $('#lang').value = app.lang; $('#lang').setAttribute('aria-label', t('Language')); $('#persona').setAttribute('aria-label', t('Switch persona')); $('#nav').setAttribute('aria-label', t('Main')); $('#theme').setAttribute('aria-label', t('Theme')); $('#opts').innerHTML = icon('options'); $('#opts').setAttribute('aria-label', t('User, language and theme')); markTheme();
 }
 /** Shown only to people who are someone's stand-in. */
 function drawActing() {
@@ -48,7 +50,8 @@ async function boot() {
 }
 async function render() {
   const [page, arg] = route(), my = ++seq, view = $('#view');
-  $('#nav').innerHTML = NAV[app.me.role].map(([k, l]) => `<a href="#/${k}" class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''}>${icon(k)}<span>${t(l)}</span></a>`).join('');
+  const all = NAV[app.me.role], link = ([k, l]) => `<a href="#/${k}" class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''}>${icon(k)}<span>${t(l)}</span></a>`, rest = all.length > 5 ? all.slice(4) : [];
+  closeMenus(); $('#nav').innerHTML = `${all.slice(0, rest.length ? 4 : 5).map(link).join('')}${rest.length ? `<button type="button" id="more" aria-expanded="false" aria-controls="rest" class="${rest.some(([k]) => k === page) ? 'on' : ''}">${icon('more')}<span>${t('More')}</span></button><div id="rest">${rest.map(link).join('')}</div>` : ''}`;
   if (!PAGES[page] || !allowed(page)) { location.hash = '#/overview'; return; }
   view.setAttribute('aria-busy', 'true');
   let html; try { html = await PAGES[page](arg); } catch (e) { html = `<div class="card"><h1>${t('Something went wrong')}</h1><p class="flag error">${esc(e.message)}</p></div>`; }
@@ -56,6 +59,10 @@ async function render() {
   view.innerHTML = html; view.dataset.page = route().join('/'); view.removeAttribute('aria-busy');
   document.title = `${$('h1', view)?.textContent || ''} – CompFlow`;
 }
+/** Phone menus: More (navigation) and the options button in the header. */
+const toggle = (btn, box, open = !box.classList.contains('open')) => { box.classList.toggle('open', open); btn?.setAttribute('aria-expanded', String(open)); };
+function closeMenus() { toggle($('#more'), $('#nav'), false); toggle($('#opts'), $('.top'), false); }
+app.render = render;
 const run = async (fn) => { try { if ((await fn()) === 'render') await render(); } catch (e) { report(e); } };
 
 addEventListener('hashchange', async () => { if (!app.me) return; await render(); scrollTo(0, 0); $('#main').focus({ preventScroll: true }); });
@@ -63,12 +70,16 @@ $('#view').addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
   run(async () => { b.disabled = true; try { return await ACTIONS[b.dataset.act](b); } finally { b.disabled = false; } });
 });
-for (const [type, fn] of [['change', 'onChange'], ['input', 'onInput']]) $('#view').addEventListener(type, (e) => run(async () => { for (const m of [P, W, Team]) await m[fn]?.(e.target); }));
+for (const [type, fn] of [['change', 'onChange'], ['input', 'onInput']]) $('#view').addEventListener(type, (e) => run(async () => { for (const m of [P, W, Team, I]) await m[fn]?.(e.target); }));
 $('#view').addEventListener('keydown', W.onKey);
 document.addEventListener('click', (e) => $$('details.pop[open]').forEach((d) => { if (!d.contains(e.target)) d.open = false; }));
+$('#nav').addEventListener('click', (e) => { if (e.target.closest('#more')) toggle($('#more'), $('#nav')); else if (e.target.closest('a.on')) closeMenus(); });
+$('#opts').onclick = () => toggle($('#opts'), $('.top'));
+document.addEventListener('click', (e) => { if (!e.target.closest('#nav')) toggle($('#more'), $('#nav'), false); if (!e.target.closest('.top')) toggle($('#opts'), $('.top'), false); });
+addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; const b = $('#nav').classList.contains('open') ? $('#more') : $('.top').classList.contains('open') ? $('#opts') : null; closeMenus(); b?.focus(); });
 $('#acting select').onchange = (e) => { app.acting = e.target.value; app.me = null; history.replaceState(null, '', '#/overview'); boot(); };
 $('#persona').onchange = (e) => { app.acting = ''; pref.set('user', e.target.value); app.me = null; history.replaceState(null, '', '#/overview'); boot(); };
 $('#lang').onchange = (e) => { app.lang = e.target.value; pref.set('lang', app.lang); boot(); };
 $('#theme').onclick = (e) => { const b = e.target.closest('[data-theme-set]'); if (!b) return; document.documentElement.dataset.theme = b.dataset.themeSet; pref.set('theme', b.dataset.themeSet); markTheme(); };
-markTheme(); initTooltips();
+markTheme(); initTooltips(); watchTables();
 boot().catch((e) => { $('#view').textContent = t('Failed to start') + ': ' + e.message; });

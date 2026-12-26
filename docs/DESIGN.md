@@ -33,6 +33,12 @@ Status colours (green, orange, red) are ours and always come with an icon or a w
 
 Raleway is served from `web/fonts/` under the SIL Open Font License, so the app makes no outside requests. Menu items and buttons are uppercase, as on the site.
 
+## Phones (up to 640 px)
+- **Bottom menu:** the first four pages plus More. User, language and theme are behind the options button in the header.
+- **Tables become cards.** `stackTables()` in `web/ui.js` copies each column heading to its cell, so a new table works without extra code.
+- **The worksheet keeps the remaining budget and Submit in view**, above the menu.
+- **Dialogs** rise from the bottom at full width. Touch targets are at least 44 px high.
+
 ## Where we differ from the site, and why
 - **Dark text on gold.** White on this gold has a contrast of 2.2:1; accessibility rules (WCAG AA) need 4.5:1. Dark text gives about 7:1.
 - **Slightly darker grey text**, so small text stays readable on grey labels and highlighted rows.

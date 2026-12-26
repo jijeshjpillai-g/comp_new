@@ -39,9 +39,9 @@ Compared with Oracle Workforce Compensation (Redwood), SAP SuccessFactors Compen
 | **Insight** | | | |
 | Increase by rating, compa-ratio distribution, live dashboard | SAP, Workday, Pave | ✅ charts 🆕 | 1 |
 | Budget what-if | Workday, Pave | ✅ comparison with current plan 🆕 | 1 |
-| Calibration in bin and grid views with distribution curves | SAP | 🟡 a cycle stage, no session tool | 4 |
-| Pay equity analysis across groups | Workday, beqom | 🟡 one gender gap figure | 4 |
-| Market data, job pricing, pay ranges | Workday, Pave | 🟡 one synthetic P50 per person | 4 |
+| Calibration in bin and grid views with distribution curves | SAP | ✅ sessions, nine-box grid, distribution against target 🆕 | 4 |
+| Pay equity analysis across groups | Workday, beqom | ✅ adjusted gap, groups, costed fixes 🆕; method not signed off | 4 |
+| Market data, job pricing, pay ranges | Workday, Pave | ✅ survey upload and range builder 🆕; no live provider | 4 |
 | **Total rewards** | | | |
 | Bonus plans with goals, proration and payout forecasts | SAP, Workday | ❌ | 5 |
 | Long-term incentives | SAP, beqom | ❌ | 5 |
@@ -90,9 +90,20 @@ Limits to know about:
 - Attachments are not virus-scanned. Add scanning in Phase 7.
 - Some error messages from the server are still in English only.
 
-### Phase 4: Calibration, equity and market (L)
-Calibration sessions with a performance and potential grid, pay equity analysis by comparable group, market survey import, and a pay range builder.
-- *Done when* HR can find, cost and fix an equity gap inside the cycle. The statistical method needs sign-off from a compensation specialist.
+### Phase 4: Calibration, equity, market and mobile (built; method awaits sign-off)
+A browser test finds an equity gap, costs a fix and applies it inside the cycle.
+- ✅ **Calibration:** HR runs a session for an area and grade range, with a nine-box grid and the rating spread before and after. Changes need a reason and are applied together when the session closes.
+- ✅ **Pay equity:** gap by comparable group (job family, grade, country) for gender or nationality, allowing for years of service. Groups with fewer than 5 people on either side show no figure.
+- ✅ **Fixing a gap:** a costed preview, then adjustments paid from a separate HR pool. Managers' budgets do not change.
+- ✅ **Market and ranges:** survey upload with a preview, aged to the cycle date, and a range builder that shows who falls below the new minimum and the cost of raising them.
+- ✅ **Mobile:** bottom menu, tables as cards, full-width dialogs and larger touch targets on every page.
+
+Limits to know about:
+- **The equity method needs sign-off** from a compensation specialist and legal counsel before use with real pay. Formulas, worked examples and open questions are in `docs/PAY_METHODS.md`.
+- Market figures are invented until a survey is uploaded.
+- Changed ratings stay in CompFlow; they are not written back to Fusion.
+- New pay ranges change guidelines, but budgets already given to managers are not split again.
+- The phone layout was tested in Chrome at phone size, not on physical phones.
 
 ### Phase 5: Total rewards (L, three releases)
 **5a. Bonus**
@@ -157,7 +168,8 @@ The folder limits are instructions, not technical locks. The two reviewers have 
 ## 5. Decisions needed
 | Decision | Needed before | Suggestion |
 |---|---|---|
-| Which market data provider? | Phase 4 | Reuse an existing survey subscription; synthetic data until then |
+| Which market data provider? | Before real use | Reuse an existing survey subscription; synthetic data until then |
+| Who signs off the pay equity method and its legal use? | Before real use | A compensation specialist and counsel, using `docs/PAY_METHODS.md` |
 | Which bonus plans, goals and payout rules? | Phase 5a | Share current plan documents; otherwise model one typical retail plan |
 | Which long-term incentives: shares, phantom shares or deferred cash? | Phase 5b | Start with the type you use today |
 | Who confirms accounting and tax treatment of incentives? | Phase 5b | Finance; CompFlow should not assume it |

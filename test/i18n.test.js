@@ -6,9 +6,9 @@ import { AR, POLICY_AR } from '../web/i18n.js';
 
 test('every literal t(...) string and column/tile label has an Arabic translation', () => {
   const keys = new Set();
-  for (const f of ['app', 'ui', 'pages', 'worksheet', 'team']) {
+  for (const f of ['app', 'ui', 'pages', 'worksheet', 'team', 'insights']) {
     const s = fs.readFileSync(new URL(`../web/${f}.js`, import.meta.url), 'utf8');
-    for (const re of [/\bt\('([^']+)'\)/g, /\b(?:kpi|fact)\('([^']+)'/g, /\b(?:num|sel|ctl)\('\w+', '([^']+)'/g, /label: '([^']+)'/g]) for (const m of s.matchAll(re)) keys.add(m[1]);
+    for (const re of [/\bt\('([^']+)'\)/g, /\b(?:kpi|fact)\('([^']+)'/g, /\b(?:num|sel|ctl|n)\('\w+', '([^']+)'/g, /label: '([^']+)'/g]) for (const m of s.matchAll(re)) keys.add(m[1]);
   }
   assert.ok(keys.size > 100, 'extraction found strings');
   assert.deepEqual([...keys].filter((k) => !(k in AR)), []);

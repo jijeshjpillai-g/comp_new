@@ -16,11 +16,13 @@ const FILE = process.env.COMPFLOW_DATA ? GIVEN.replace(/\.json$/i, '.db') : path
 export const STATES = ['draft', 'planning', 'calibration', 'approval', 'finalized', 'published'];
 const DEFAULT_FX = { ...FX };   // local units per 1 base-currency unit (AED base)
 
+const EQUITY_POOL = 0.3;   // % of payroll kept centrally for pay equity adjustments
+
 export function freshCycle() {
   return {
     id: 'FY27-MERIT', name: 'FY27 Annual Compensation Review', state: 'draft',
     effectiveDate: '2027-01-01', currency: 'AED', allowanceLinked: false, fx: { ...DEFAULT_FX },
-    meritPoolPct: 3.5, promoPoolPct: 0.8, holdbackPct: 10, holdbackLevels: 1, allocMethod: 'matrix',
+    meritPoolPct: 3.5, promoPoolPct: 0.8, equityPoolPct: EQUITY_POOL, holdbackPct: 10, holdbackLevels: 1, allocMethod: 'matrix',
     maxMeritPct: 10, minMonthsSinceIncrease: 9,
     budgetEnforcement: 'soft',        // soft = warn & escalate, hard = block submit
     guidelineEnforcement: 'warn',     // 'warn' | 'error'
@@ -47,7 +49,7 @@ function build() {
   return { cycle, emps, inputs: {}, budgets: autoAllocate(emps, tree, total, cycle), nodes: {}, audit: [], fusionLog: [], lines: new Map(), seq: 1, ...emptyRows() };
 }
 /** Smaller tables: each is a Map of rows by id, changed only through putRow() and dropRow(). */
-const ROWS = ['delegations', 'notices', 'worksheet_comments', 'saved_models'];
+const ROWS = ['delegations', 'notices', 'worksheet_comments', 'saved_models', 'calibration_sessions', 'calibration_moves', 'market_surveys', 'pay_ranges'];
 const emptyRows = () => Object.fromEntries(ROWS.map((t) => [t, new Map()]));
 
 /* ---------------- reading ---------------- */
@@ -57,7 +59,7 @@ function read() {
   const c = db.all('cycles')[0]; if (!c) return null;
   const { settings, ...own } = c, a = db.recentAudit(AUDIT_KEPT);
   return {
-    cycle: { ...settings, ...own }, emps: db.all('employees', 'sort_order').map(({ order, ...e }) => e), inputs: byKey(db.all('pay_inputs')), budgets: byKey(db.all('budgets'), (r) => r.amount), nodes: byKey(db.all('review_nodes')),
+    cycle: { equityPoolPct: EQUITY_POOL, ...settings, ...own }, emps: db.all('employees', 'sort_order').map(({ order, ...e }) => e), inputs: byKey(db.all('pay_inputs')), budgets: byKey(db.all('budgets'), (r) => r.amount), nodes: byKey(db.all('review_nodes')),
     audit: a.rows, seq: a.top + 1, fusionLog: db.all('fusion_loads', 'load_id DESC'), lines: new Map(db.all('fusion_lines').map((l) => [l.key, l])),
     ...Object.fromEntries(ROWS.map((t) => [t, new Map(db.all(t).map((r) => [r.id, r]))])),
   };
@@ -68,7 +70,7 @@ function legacy() {
   let s; try { s = JSON.parse(fs.readFileSync(LEGACY, 'utf8')); if (!Array.isArray(s.emps) || !s.emps.length || !s.cycle?.id) throw new Error('not CompFlow data'); }
   catch (e) { return stop(new DataError(`${LEGACY} holds your earlier data but cannot be read (${e.message}). Nothing was changed. Restore a backup copy, or move it to another folder to start again with sample data.`)); }
   for (const e of s.emps) if (e.fusion) e.fusion.salaryBasisId ??= SALARY_BASIS_ID[e.country];
-  s.inputs ||= {}; s.budgets ||= {}; s.nodes ||= {}; s.audit ||= []; s.cycle.fx ||= { ...DEFAULT_FX };
+  s.inputs ||= {}; s.budgets ||= {}; s.nodes ||= {}; s.audit ||= []; s.cycle.fx ||= { ...DEFAULT_FX }; s.cycle.equityPoolPct ??= EQUITY_POOL;
   s.seq = Math.max(s.seq || 1, 1 + s.audit.reduce((m, a) => Math.max(m, a.id), 0));
   s.fusionLog = (s.fusionLog || []).map((l, i, all) => ({ id: all.length - i, at: l.at, by: l.by, mode: l.mode, status: 'completed', sent: l.sent, accepted: l.sent - l.failed - l.needsHdl, failed: l.failed, needsHdl: l.needsHdl }));
   s.lines = new Map(); Object.assign(s, emptyRows()); console.log(`Copied your data from ${LEGACY} into ${FILE}. The old file is unchanged.`); return s;
@@ -90,6 +92,9 @@ const cycleRow = ({ id, name, state: st, effectiveDate, ...settings }) => ({ id,
 const touched = new Map();   // employee id -> pay entry before this request. With 22,000 entries, comparing them all on every save is too slow.
 /** The only way to change a pay entry; leave `val` out to remove it. Entries are replaced, never edited in place. */
 export function putInput(id, val) { if (!touched.has(id)) touched.set(id, state.inputs[id]); if (val === undefined) delete state.inputs[id]; else state.inputs[id] = val; }
+const touchedEmps = new Map();   // employee -> the fields before this request
+/** The only way to change someone's record (rating, potential, range, market pay). The object stays the same, so the org tree stays valid. */
+export function putEmp(e, patch) { const was = touchedEmps.get(e) || {}; for (const k of Object.keys(patch)) if (!(k in was)) was[k] = e[k]; touchedEmps.set(e, was); Object.assign(e, patch); }
 function changes() {
   const out = [];
   for (const [id, was] of touched) { const val = state.inputs[id]; if (val !== was) out.push(val ? { table: 'pay_inputs', id, row: { id, ...val } } : { table: 'pay_inputs', id }); }
@@ -115,16 +120,17 @@ export function dropRow(t, id) { remember(t, id); state[t].delete(id); }
 export const putFile = (id, content) => newFiles.push({ id, content });
 export const getFile = (id) => db.file(id);
 const rowChanges = () => ROWS.flatMap((t) => [...touchedRows.get(t)].filter(([id, was]) => state[t].get(id) !== was).map(([id]) => ({ t, id, row: state[t].get(id) })));
-function settled() { touched.clear(); newFiles = []; for (const m of touchedRows.values()) m.clear(); }
+function settled() { touched.clear(); touchedEmps.clear(); newFiles = []; for (const m of touchedRows.values()) m.clear(); }
 /** Everything not on disk yet, or null. */
 function pending() {
-  const list = changes(), rows = rowChanges(), files = newFiles, cycle = JSON.stringify(state.cycle), fresh = state.audit.filter((a) => a.id >= saved.seq).reverse(), emps = state.emps !== saved.emps;
-  return list.length || rows.length || files.length || cycle !== saved.cycle || fresh.length || emps ? { list, rows, files, cycle, fresh, emps } : null;
+  const list = changes(), rows = rowChanges(), files = newFiles, cycle = JSON.stringify(state.cycle), fresh = state.audit.filter((a) => a.id >= saved.seq).reverse(), emps = state.emps !== saved.emps, people = emps ? [] : [...touchedEmps].filter(([e, was]) => Object.keys(was).some((k) => e[k] !== was[k])).map(([e]) => e);
+  return people.length || list.length || rows.length || files.length || cycle !== saved.cycle || fresh.length || emps ? { list, rows, files, cycle, fresh, emps, people } : null;
 }
 function commit() {
-  const todo = pending(); if (!todo) return settled(); const { list, rows, files, cycle, fresh, emps } = todo;
+  const todo = pending(); if (!todo) return settled(); const { list, rows, files, cycle, fresh, emps, people } = todo;
   db.write((h) => {
     if (emps) putEmployees(h, state.emps);
+    if (people.length) { const at = new Map(state.emps.map((e, i) => [e, i])); for (const e of people) h.put('employees', { ...e, order: at.get(e) }); }
     for (const c of list) c.row ? h.put(c.table, c.row) : h.remove(c.table, c.id);
     for (const c of rows) c.row ? h.put(c.t, c.row) : h.remove(c.t, c.id);
     for (const f of files) h.insert('comment_files', f);
@@ -138,6 +144,7 @@ function commit() {
 function revert() {
   if (!pending()) return settled();   // a refused request usually changed nothing: keep the calculation caches
   for (const [id, was] of touched) if (was === undefined) delete state.inputs[id]; else state.inputs[id] = was;
+  for (const [e, was] of touchedEmps) Object.assign(e, was);
   for (const [t, m] of touchedRows) for (const [id, was] of m) if (was === undefined) state[t].delete(id); else state[t].set(id, was);
   settled();
   state.budgets = Object.fromEntries(saved.budgets); state.nodes = Object.fromEntries([...saved.nodes].map(([k, j]) => [k, JSON.parse(j)]));

@@ -187,8 +187,8 @@ export function deleteModel(id, u) { const m = rowId('saved_models', id); if (!m
 export function applyModel(mgrId, { model, overwrite = false, apply = false }, u) {
   const sh = editable(mgrId, u), d = modelDef(model), max = S().cycle.maxMeritPct, inputs = S().inputs;
   const who = sh.rows.filter((r) => r.eligible && !own(r.id, u) && (overwrite || r.input.merit === undefined)).map((r) => ({ e: T().byId.get(r.id), old: inputs[r.id] || {}, want: Math.min(d.rates[r.perf], max, d.cap ? r.guideline.max : 100) }));
-  const rest = sh.budget.directSpend - who.reduce((a, x) => a + row(x.e).r.costBase, 0);
-  const at = (f) => who.map((x) => Math.floor(x.want * f * 10 + 1e-9) / 10), cost = (rates) => E.round2(rest + who.reduce((a, x, i) => a + E.computeRow(x.e, { ...x.old, merit: rates[i] }, ctx()).costBase, 0));
+  const rest = sh.budget.directSpend - who.reduce((a, x) => a + row(x.e).r.budgetBase, 0);
+  const at = (f) => who.map((x) => Math.floor(x.want * f * 10 + 1e-9) / 10), cost = (rates) => E.round2(rest + who.reduce((a, x, i) => a + E.computeRow(x.e, { ...x.old, merit: rates[i] }, ctx()).budgetBase, 0));
   let f = 1; if (d.fit && cost(at(1)) > sh.budget.direct) { let lo = 0, hi = 1; for (let i = 0; i < 20; i++) { const m = (lo + hi) / 2; if (cost(at(m)) <= sh.budget.direct) lo = m; else hi = m; } f = lo; }
   const rates = at(f), spend = cost(rates);
   if (!apply) return { people: who.length, skipped: sh.rows.filter((r) => r.eligible).length - who.length, scale: E.round2(f * 100), spend, budget: sh.budget.direct, over: spend > sh.budget.direct + 0.5 };

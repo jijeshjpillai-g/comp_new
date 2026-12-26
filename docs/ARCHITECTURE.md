@@ -1,5 +1,8 @@
 # Architecture
 - `server/engine.js` pure logic (matrix, row maths, checks, allocation, equity). `server/service.js` access control + workflow + analytics, memoised per `store.version()`. `server/team.js` delegation, bulk approval, reminders, comments, models and upload. `server/index.js` HTTP routes, body cap (256 KB → 413, 3 MB for comments with files), rate limit (429). `server/store.js` state in memory, saved as one transaction per request. `server/db.js` the only file with SQL; `server/migrations/` numbered schema changes. `server/fusion.js` mock/live adapter, `server/fusion-map.js` every Fusion field name, `server/fusion-mock.js` the stand-in.
+- Insight: `server/analysis.js` pure statistics (group gap, adjusted gap, closing a gap, survey ageing, ranges), `server/calibration.js`, `server/equity.js`, `server/market.js`. Methods and worked examples: `docs/PAY_METHODS.md`. Change the examples first, then the code.
+- Equity adjustments are a separate `equity` % on the pay entry, paid from `cycle.equityPoolPct`. Check a manager's budget with `budgetBase`, never `costBase`; `equityBase` is the difference. Applying equity or ratings reopens the worksheet and the approvals above it.
+- Employee records change only through `store.putEmp()`. Pay ranges in use come from `ctx.rangeFor`.
 - Cycle states: draft → planning → calibration → approval → finalized → published (one step forward/back; going back clears sign-offs, optional `reopen:'all'`).
 - Governance: approverError() enforces SoD; BOARD persona approves the root node; `requiredSignoffs` distinct sign-offs.
 - Currency: `e.fx` = local units per 1 base unit, stamped from `cycle.fx`; all roll-ups use `salB()` / `costBase`.

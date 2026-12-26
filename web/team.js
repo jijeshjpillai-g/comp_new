@@ -3,7 +3,7 @@ import { $, $$, app, api, download, t, tf, esc, nm, fmt, ltr, when, day, tw, car
 
 const err = (text) => `<p class="flag error" role="alert">${icon('error')}${esc(text)}</p>`;
 /** Run something from inside a dialog; problems are shown there, because the page behind it cannot be seen. */
-const guard = (d, fn) => async (e) => { e?.preventDefault?.(); const b = e?.submitter || e?.currentTarget, box = $('.dlg-e', d); if (box) box.innerHTML = ''; if (b?.tagName === 'BUTTON') b.disabled = true; try { await fn(e); } catch (x) { if (box) box.innerHTML = err(x.message + (Array.isArray(x.details) ? ' ' + x.details.map((y) => `${y.emp}: ${y.msg}`).join('; ') : '')); } finally { if (b?.tagName === 'BUTTON') b.disabled = false; } };
+export const guard = (d, fn) => async (e) => { e?.preventDefault?.(); const b = e?.submitter || e?.currentTarget, box = $('.dlg-e', d); if (box) box.innerHTML = ''; if (b?.tagName === 'BUTTON') b.disabled = true; try { await fn(e); } catch (x) { if (box) box.innerHTML = err(x.message + (Array.isArray(x.details) ? ' ' + x.details.map((y) => `${y.emp}: ${y.msg}`).join('; ') : '')); } finally { if (b?.tagName === 'BUTTON') b.disabled = false; } };
 
 /* ---------------- comments ---------------- */
 const size = (n) => ltr(n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
@@ -51,8 +51,8 @@ export const openModels = (sheet, done) => ask({ wide: true, title: t('Plan with
 /* ---------------- spreadsheet upload ---------------- */
 const HEAD = { 'employee id': 'id', 'merit %': 'merit', 'promotion grade': 'promoTo', 'promotion %': 'promoPct', 'lump sum': 'lump', note: 'note' };
 const NAMES = () => ({ merit: t('Merit %'), promoTo: t('Promotion'), promoPct: t('Promo %'), lump: t('Lump'), note: t('Note') });
-/** CSV with comma, semicolon or tab, as Excel saves it. Exported for tests. */
-export function parseCsv(text) {
+/** CSV with comma, semicolon or tab, as Excel saves it. */
+export function csvCells(text) {
   text = text.replace(/^\ufeff/, ''); const first = text.split(/\r?\n/, 1)[0], sep = [',', ';', '\t'].sort((a, b) => first.split(b).length - first.split(a).length)[0];
   const rows = []; let row = [], cell = '', quoted = false;
   for (let i = 0; i < text.length; i++) {
@@ -61,6 +61,11 @@ export function parseCsv(text) {
     else if (c === '"' && cell === '') quoted = true; else if (c === sep) { row.push(cell); cell = ''; } else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; } else cell += c;
   }
   if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+/** A worksheet file. Exported for tests. */
+export function parseCsv(text) {
+  const rows = csvCells(text);
   const cols = (rows.shift() || []).map((h) => HEAD[h.trim().toLowerCase()]); if (!cols.includes('id')) return { error: 'id' }; if (cols.filter(Boolean).length < 2) return { error: 'columns' };
   return { rows: rows.map((r, i) => ({ line: i + 2, r })).filter(({ r }) => r.some((x) => x.trim())).map(({ line, r }) => { const o = { line }; cols.forEach((k, j) => { if (!k) return; let v = (r[j] ?? '').trim(); if (k === 'note') v = v.replace(/^'(?=[=+\-@\t\r])/, ''); else if (k === 'promoTo') v = v.replace(/^g/i, ''); else if (k !== 'id') v = v.replace(/\s*%$/, ''); o[k] = v; }); return o; }) };
 }
@@ -82,7 +87,7 @@ export const openUpload = (sheet, done) => ask({ wide: true, title: t('Upload a 
 
 /* ---------------- messages ---------------- */
 export function messagesCard({ total, items }) {
-  const say = { submit: [t('{by} reminds you to submit your worksheet.'), (n) => 'worksheet/' + n.about?.id], approve: [t('{by} reminds you that worksheets are waiting for your decision.'), () => 'approvals'], comment: [t('{by} commented on the worksheet of {who}.'), (n) => 'worksheet/' + n.about?.id], returned: [t('{by} returned your worksheet.'), (n) => 'worksheet/' + n.about?.id], delegation: [t('{by} asked you to stand in for them. Use “Acting for” at the top of the page.'), null] };
+  const say = { ratings: [t('Calibration changed ratings on your worksheet. Review it and submit it again.'), (n) => 'worksheet/' + n.about?.id], equity: [t('HR changed equity adjustments on your worksheet. Review it and submit it again.'), (n) => 'worksheet/' + n.about?.id], submit: [t('{by} reminds you to submit your worksheet.'), (n) => 'worksheet/' + n.about?.id], approve: [t('{by} reminds you that worksheets are waiting for your decision.'), () => 'approvals'], comment: [t('{by} commented on the worksheet of {who}.'), (n) => 'worksheet/' + n.about?.id], returned: [t('{by} returned your worksheet.'), (n) => 'worksheet/' + n.about?.id], delegation: [t('{by} asked you to stand in for them. Use “Acting for” at the top of the page.'), null] };
   return total ? card(t('Messages'), `<ul class="plain msgs">${items.map((n) => { const [text, to] = say[n.kind] || ['{by}', null], s = tf(text, { by: `<b>${esc(n.by)}</b>`, who: nm(n.about) }); return `<li><span class="sp">${to ? `<a href="#/${esc(to(n))}">${s}</a>` : s} <small>${when(n.at)}</small></span><button class="lnk" data-act="read" data-id="${n.id}">${t('Dismiss')}</button></li>`; }).join('')}</ul>${total > items.length ? `<p class="sub">${ltr(`${fmt(items.length)} / ${fmt(total)}`)}</p>` : ''}`, { extra: total > 1 ? `<button class="sec" data-act="read" data-id="all">${t('Dismiss all')}</button>` : '' }) : '';
 }
 

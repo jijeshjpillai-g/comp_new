@@ -44,7 +44,7 @@ export function fitFactor(emps, matrix, budget) {
 
 /**
  * Compute one employee's outcome from the manager's inputs.
- * input: { merit (%), promoTo (grade) , promoPct (%), lump ($), note }
+ * input: { merit (%), promoTo (grade) , promoPct (%), lump ($), note, equity (% of basic, set by HR and paid from the central equity pool) }
  */
 export function computeRow(e, input = {}, ctx) {
   const merit = Number(input.merit || 0);
@@ -55,20 +55,25 @@ export function computeRow(e, input = {}, ctx) {
   let salaryAfterMerit = e.salary + meritAmt;
   let promoAmt = 0, newMin = e.min, newMid = e.mid, newMax = e.max, newGrade = e.grade;
   if (promoTo && promoTo > e.grade && Number.isFinite(ctx.gradeMid(promoTo))) {
-    const r = ctx.gradeMid(promoTo) / ctx.gradeMid(e.grade);
-    newMin = amt(e.min * r); newMid = amt(e.mid * r); newMax = amt(e.max * r); newGrade = promoTo;
+    const own = ctx.rangeFor?.(e, promoTo), r = ctx.gradeMid(promoTo) / ctx.gradeMid(e.grade);   // a range built by HR, else scaled from today's range
+    newMin = own ? own.min : amt(e.min * r); newMid = own ? own.mid : amt(e.mid * r); newMax = own ? own.max : amt(e.max * r); newGrade = promoTo;
     const byPct = salaryAfterMerit * (1 + Number(input.promoPct || 0) / 100);
     const target = Math.max(byPct, newMin); // never below new range minimum
     promoAmt = amt(target - salaryAfterMerit);
   }
-  const newSalary = amt(salaryAfterMerit + promoAmt);
-  const recurring = amt(meritAmt + promoAmt);
+  const equityAmt = amt((e.salary * Number(input.equity || 0)) / 100);
+  const newSalary = amt(salaryAfterMerit + promoAmt + equityAmt);
+  const recurring = amt(meritAmt + promoAmt + equityAmt);
   // Merit/promotion apply to BASIC. When allowances are linked to basic (cycle.allowanceLinked) they rise proportionally.
   const allowTot = (e.housing || 0) + (e.transport || 0);
   const allowDelta = ctx.cycle?.allowanceLinked && allowTot && e.salary ? amt((recurring * allowTot) / e.salary) : 0;
+  const costBase = round2((recurring + allowDelta + lump) / (e.fx || 1));
+  // The manager's share is what the entry would cost without the equity adjustment, so adding one never moves their budget, not even by rounding.
+  const own = amt(meritAmt + promoAmt), ownAllow = allowDelta ? amt((own * allowTot) / e.salary) : 0;
+  const budgetBase = equityAmt ? round2((own + ownAllow + lump) / (e.fx || 1)) : costBase, equityBase = round2(costBase - budgetBase);
   return {
-    merit, meritAmt, promoAmt, lump, newGrade, newSalary, newMin, newMid, newMax,
-    recurring, allowDelta, cost: amt(recurring + allowDelta + lump), recurringBase: round2((recurring + allowDelta) / (e.fx || 1)), costBase: round2((recurring + allowDelta + lump) / (e.fx || 1)),
+    merit, meritAmt, promoAmt, equityAmt, equityBase, budgetBase, lump, newGrade, newSalary, newMin, newMid, newMax,
+    recurring, allowDelta, cost: amt(recurring + allowDelta + lump), recurringBase: round2((recurring + allowDelta) / (e.fx || 1)), costBase,
     totalPct: round2((recurring / e.salary) * 100),
     newCompa: round2(newSalary / newMid),
   };
@@ -87,6 +92,7 @@ export function explainRow(e, input = {}, ctx, factor = 1) {
     const after = roundAmt(e.salary + r.meritAmt, e.currency), pct = Number(input.promoPct || 0), byPct = after * (1 + pct / 100);
     out.push(byPct < r.newMin ? { k: 'promoMin', grade: r.newGrade, min: r.newMin, after, r: r.promoAmt } : { k: 'promo', after, pct, grade: r.newGrade, r: r.promoAmt });
   }
+  if (r.equityAmt) out.push({ k: 'equity', salary: e.salary, pct: Number(input.equity), r: r.equityAmt });
   if (r.recurring) out.push({ k: 'basic', salary: e.salary, up: r.recurring, r: r.newSalary });
   if (r.allowDelta) out.push({ k: 'allow', up: r.recurring, allow, salary: e.salary, r: r.allowDelta });
   if (r.cost) out.push({ k: 'cost', recurring: r.recurring, allow: r.allowDelta, lump: r.lump, r: r.cost });
@@ -108,10 +114,10 @@ export function checkRow(e, input, row, ctx) {
   if (m > ctx.cycle.maxMeritPct) flags.push({ code: 'CAP', severity: 'error', msg: `Merit ${m}% exceeds policy cap of ${ctx.cycle.maxMeritPct}%`, p: { m, cap: ctx.cycle.maxMeritPct } });
   if (m > gmax + 1e-9) flags.push({ code: 'ABOVE_MAX', severity: ctx.cycle.guidelineEnforcement, msg: `Above guideline max (${gmax}%)${hasNote ? '' : ' – justification required'}`, p: { max: gmax }, needsNote: !hasNote });
   if (m < gmin - 1e-9 && e.perf >= 4) flags.push({ code: 'BELOW_MIN_TOP', severity: 'warn', msg: `Top performer below guideline min (${gmin}%) – retention risk`, p: { min: gmin }, needsNote: !hasNote });
-  if (e.perf === 1 && row.recurring > 0 && !promo) flags.push({ code: 'LOW_PERF_RAISE', severity: 'warn', msg: 'Raise for lowest performance rating', needsNote: !hasNote });
+  if (e.perf === 1 && row.meritAmt > 0 && !promo) flags.push({ code: 'LOW_PERF_RAISE', severity: 'warn', msg: 'Raise for lowest performance rating', needsNote: !hasNote });
   if (row.newSalary > row.newMax + 0.5) flags.push({ code: 'OVER_RANGE', severity: 'warn', msg: `New salary exceeds range max by ${Math.round(row.newSalary - row.newMax).toLocaleString()} – consider lump sum`, p: { over: Math.round(row.newSalary - row.newMax) } });
   const months = monthsBetween(e.lastIncreaseDate, ctx.cycle.effectiveDate);
-  if (months < ctx.cycle.minMonthsSinceIncrease && row.recurring > 0) flags.push({ code: 'FREQ', severity: 'warn', msg: `Last increase only ${months} months ago`, p: { months } });
+  if (months < ctx.cycle.minMonthsSinceIncrease && row.meritAmt + row.promoAmt > 0) flags.push({ code: 'FREQ', severity: 'warn', msg: `Last increase only ${months} months ago`, p: { months } });
   if (promo && !hasNote) flags.push({ code: 'PROMO_NOTE', severity: 'warn', msg: 'Promotion needs a business justification', needsNote: true });
   // Notes are mandatory for needsNote flags: escalate to error at submit time (see blockers)
   return flags;
