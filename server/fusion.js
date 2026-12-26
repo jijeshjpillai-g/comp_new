@@ -2,7 +2,7 @@
 //   FUSION_MODE=mock (default)  -> talks to fusion-mock.js. Nothing leaves this computer.
 //   FUSION_MODE=live            -> calls the Fusion REST API (basic auth or bearer token).
 // Env: FUSION_BASE_URL (https://<pod>.fa.<dc>.oraclecloud.com), FUSION_USER, FUSION_PASSWORD | FUSION_TOKEN
-//      FUSION_GRADE_NAME_FORMAT (default "G{n}"), FUSION_LUMP_ELEMENT (default "Merit Lump Sum")
+//      FUSION_GRADE_NAME_FORMAT (default "G{n}"), FUSION_LUMP_ELEMENT (default "Merit Lump Sum"), FUSION_BONUS_ELEMENT (default "Annual Bonus")
 // Field names live in fusion-map.js. None has been checked against a live tenant.
 import { decimals, roundAmt, round2 } from './engine.js';
 import { API, MAP, fromFusion, toFusion, hdlHeader, hdlRow } from './fusion-map.js';
@@ -52,11 +52,12 @@ export async function salaryHistory(e, emps) {
 
 const gradeName = (n) => (process.env.FUSION_GRADE_NAME_FORMAT || 'G{n}').replace('{n}', n);
 const LUMP_ELEMENT = process.env.FUSION_LUMP_ELEMENT || 'Merit Lump Sum';
+const BONUS_ELEMENT = process.env.FUSION_BONUS_ELEMENT || 'Annual Bonus';
 const COMPONENTS = (process.env.FUSION_SALARY_COMPONENTS || 'Y') !== 'N';
 
 /**
  * Build the change set for approved outcomes. Per employee, in the order Fusion needs them:
- *   ASSIGNMENT (grade change on promotion) -> SALARY (recurring) -> LUMP_SUM (one-time element entry)
+ *   ASSIGNMENT (grade change on promotion) -> SALARY (recurring) -> LUMP_SUM and BONUS (one-time element entries)
  */
 export function buildChanges(emps, results, cycle) {
   const out = [];
@@ -67,12 +68,13 @@ export function buildChanges(emps, results, cycle) {
     if (r.newGrade !== e.grade) out.push({ ...base, type: 'ASSIGNMENT', actionCode: 'PROMOTION', oldGrade: gradeName(e.grade), newGrade: gradeName(r.newGrade) });
     if (r.recurring > 0) out.push({ ...base, type: 'SALARY', actionCode: r.newGrade !== e.grade ? 'PROMOTION' : 'CHANGE_SALARY', oldSalary: e.salary, newSalary: r.newSalary, oldAmount: COMPONENTS ? roundAmt(e.salary + (e.housing || 0) + (e.transport || 0), e.currency) : e.salary, salaryBasisName: e.fusion.salaryBasisName, salaryBasisId: e.fusion.salaryBasisId, components: { basic: r.newSalary, ...allowances(e, r) } });
     if (r.lump > 0) out.push({ ...base, type: 'LUMP_SUM', element: LUMP_ELEMENT, amount: r.lump });
+    if (r.bonus > 0) out.push({ ...base, type: 'BONUS', element: BONUS_ELEMENT, dateFrom: r.bonusDate || cycle.effectiveDate, amount: r.bonus });
   }
   return out;
 }
 
 /** Allowances after the cycle. When linked to basic, the approved increase (allowDelta) is split by size and transport takes the remainder, so the parts always add up to the approved cost. */
-function allowances(e, r) {
+export function allowances(e, r) {
   const h = e.housing || 0, tr = e.transport || 0, up = r.allowDelta || 0; if (!up) return { housing: h, transport: tr };
   const toHousing = tr ? roundAmt((up * h) / (h + tr), e.currency) : up;
   return { housing: roundAmt(h + toHousing, e.currency), transport: roundAmt(tr + up - toHousing, e.currency) };
@@ -83,14 +85,14 @@ const parts = (c) => [['BASIC', c.components.basic], ['HOUSING', c.components.ho
 
 /** Totals per currency, plus their value in the base currency. Amounts in different currencies are never added together. */
 export function totals(changes) {
-  const by = new Map(), sum = { recurring: 0, lump: 0 };
+  const by = new Map(), sum = { recurring: 0, lump: 0, bonus: 0 };
   for (const c of changes) {
     if (c.type === 'ASSIGNMENT') continue;
-    const x = by.get(c.currency) || { currency: c.currency, recurring: 0, lump: 0 }; by.set(c.currency, x);
-    const k = c.type === 'SALARY' ? 'recurring' : 'lump', v = c.type === 'SALARY' ? salaryAmount(c) - c.oldAmount : c.amount;
+    const x = by.get(c.currency) || { currency: c.currency, recurring: 0, lump: 0, bonus: 0 }; by.set(c.currency, x);
+    const k = c.type === 'SALARY' ? 'recurring' : c.type === 'BONUS' ? 'bonus' : 'lump', v = c.type === 'SALARY' ? salaryAmount(c) - c.oldAmount : c.amount;
     x[k] += v; sum[k] += v / c.fx;
   }
-  return { byCurrency: [...by.values()].map((x) => ({ ...x, recurring: roundAmt(x.recurring, x.currency), lump: roundAmt(x.lump, x.currency) })).sort((a, b) => a.currency.localeCompare(b.currency)), base: { recurring: round2(sum.recurring), lump: round2(sum.lump) } };
+  return { byCurrency: [...by.values()].map((x) => ({ ...x, recurring: roundAmt(x.recurring, x.currency), lump: roundAmt(x.lump, x.currency), bonus: roundAmt(x.bonus, x.currency) })).sort((a, b) => a.currency.localeCompare(b.currency)), base: { recurring: round2(sum.recurring), lump: round2(sum.lump), bonus: round2(sum.bonus) } };
 }
 
 /* ---------------- HCM Data Loader files (bulk, asynchronous): zip and upload via Data Exchange > Import and Load Data ---------------- */
@@ -104,7 +106,7 @@ export function buildHdlFiles(changes, legislation) {
   // With components, SalaryAmount is the total (basic + allowances) and each component is its own line.
   add(MAP.hdlSalary, sal.map((c) => ({ ...c, salaryAmount: salaryAmount(c), multiple: COMPONENTS ? 'Y' : 'N' })));
   if (COMPONENTS) add(MAP.hdlComponent, sal.flatMap((c) => parts(c).map((p) => ({ ...c, ...p }))));
-  add(MAP.hdlElement, of('LUMP_SUM'));
+  add(MAP.hdlElement, changes.filter((c) => ['LUMP_SUM', 'BONUS'].includes(c.type)));
   return files;
 }
 

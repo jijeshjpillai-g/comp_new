@@ -5,6 +5,7 @@ import { GRADE_MID, NATIONALISATION_TARGET, COUNTRIES } from './seed.js';
 import { HttpError } from './errors.js';
 import { mappingCount } from './fusion-map.js';
 import * as V from './validate.js';
+import * as R from './rewards.js';
 
 const S = () => store.load();
 const gradeMid = (g) => GRADE_MID[g];
@@ -22,8 +23,11 @@ const T = () => C().tree;
 const ctx = () => (C().ctx ||= { cycle: S().cycle, matrix: S().cycle.matrix, gradeMid, rangeFor: (e, grade) => S().pay_ranges.get(jobKey(e, grade)) });
 /** Job group: people doing comparable work under one pay range. */
 export const jobKey = (e, grade = e.grade) => `${e.family}|${e.country}|${grade}`;
-/** Has the manager planned anything? An equity adjustment set by HR does not count. */
-const entered = (id) => { const i = S().inputs[id]; return !!i && Object.keys(i).some((k) => k !== 'equity' && i[k] !== undefined); };
+const PAY = ['merit', 'promoTo', 'promoPct', 'lump', 'note'], has = (id, keys) => { const i = S().inputs[id]; return !!i && keys.some((k) => i[k] !== undefined); };
+/** Has the manager planned this person's pay? An equity adjustment set by HR does not count. */
+const entered = (id) => has(id, PAY);
+/** The same, counting a bonus score or a grant as planning too. */
+const planning = (id) => has(id, [...PAY, 'bonus', 'grant']);
 export { HttpError };
 const fail = (c, m) => { throw new HttpError(c, m); };
 /** 404 for ids that are not in the org – otherwise unknown ids crash (500) or pollute state. */
@@ -71,14 +75,14 @@ const need = (u, ...roles) => { if (!roles.includes(u.role)) fail(403, `Requires
 const nodeRec = (id) => S().nodes[id] || (S().nodes[id] = { status: 'not_started' });
 function statusOf(id) {
   const n = S().nodes[id]; if (n?.status && n.status !== 'not_started') return n.status;
-  const t = T(); return t.reports(id).some(entered) ? 'in_progress' : 'not_started';
+  const t = T(); return t.reports(id).some(planning) ? 'in_progress' : 'not_started';
 }
 function row(e) {
   const cache = C().rows; let v = cache.get(e.id);
   if (!v) {
     const input = S().inputs[e.id] || {};
     const r = E.computeRow(e, input, ctx());
-    v = { e, input, r, flags: entered(e.id) ? E.checkRow(e, input, r, ctx()) : [] };
+    v = { e, input, r, flags: [...(entered(e.id) ? E.checkRow(e, input, r, ctx()) : []), ...(planning(e.id) ? R.checkReward(e, input, S().cycle) : [])] };
     cache.set(e.id, v);
   }
   return v;
@@ -86,6 +90,8 @@ function row(e) {
 const costOf = (id) => { const e = T().byId.get(id); return e.eligible ? row(e).r.budgetBase : 0; };
 /** Equity adjustments are paid from the central pool, so they never use up a manager's budget. */
 const equityOf = (ids) => { let cost = 0, n = 0; for (const id of ids) if (S().inputs[id]?.equity) { cost += row(T().byId.get(id)).r.equityBase; n++; } return { cost: E.round2(cost), n }; };
+/** Bonus and grants for a manager's direct reports, against what the target scores and grants would cost. */
+const rewardsOf = (mgrId) => R.teamRewards(T().reports(mgrId).map((id) => T().byId.get(id)));
 const spendOf = (ids) => E.round2(ids.reduce((s, id) => s + costOf(id), 0));
 const directSpend = (id) => spendOf(T().reports(id));
 /** org spend = own direct reports + each sub-manager's org (memoised post-order, O(n) overall). */
@@ -126,7 +132,7 @@ function sheetFor(mgrId, u) {
     return {
       comments: s.worksheet_comments.size ? talk.filter((c) => c.empId === e.id && c.empId !== u.id).length : 0, id: e.id, name: e.name, nameAr: e.nameAr, title: e.title, family: e.family, grade: e.grade, country: e.country, gender: e.gender, nationality: e.nationality, housing: e.housing || 0, transport: e.transport || 0, totalCash: E.roundAmt(e.salary + (e.housing || 0) + (e.transport || 0), e.currency), totalCashAfter: E.roundAmt(r.newSalary + (e.housing || 0) + (e.transport || 0) + (r.allowDelta || 0), e.currency), site: e.site, perf: e.perf, potential: e.potential,
       isManager: t.isMgr(e.id), eligible: e.eligible, ineligibleReason: e.ineligibleReason, hireDate: e.hireDate, lastIncreaseDate: e.lastIncreaseDate,
-      currency: e.currency || s.cycle.currency, fx: e.fx || 1, salaryBase: E.round2(E.salB(e)), salary: e.salary, min: e.min, mid: e.mid, max: e.max, marketP50: e.marketP50,
+      ...R.rewardOf(e), currency: e.currency || s.cycle.currency, fx: e.fx || 1, salaryBase: E.round2(E.salB(e)), salary: e.salary, min: e.min, mid: e.mid, max: e.max, marketP50: e.marketP50,
       compa: E.round2(E.compaRatio(e)), penetration: E.round2(E.rangePenetration(e) * 100), marketRatio: E.round2(e.salary / e.marketP50),
       guideline: { min: g[0], target: E.round2(g[1] * f), max: g[2], rawTarget: g[1] }, input, result: r, flags,
     };
@@ -140,7 +146,7 @@ function sheetFor(mgrId, u) {
     manager: { id: m.id, name: m.name, nameAr: m.nameAr, title: m.title, site: m.site, country: m.country, currency: m.currency, managerId: m.managerId, managerName: m.managerId ? t.byId.get(m.managerId).name : null },
     cycle: { state: s.cycle.state, name: s.cycle.name, effectiveDate: s.cycle.effectiveDate, budgetEnforcement: s.cycle.budgetEnforcement, maxMeritPct: s.cycle.maxMeritPct, currency: s.cycle.currency, fx: s.cycle.fx },
     comments: talk.filter((c) => c.empId !== u.id).length,
-    equity: equityOf(t.reports(mgrId)),
+    equity: equityOf(t.reports(mgrId)), rewards: rewardsOf(mgrId),
     budget: { org: bud, direct, passedDown: E.round2(bud - direct), directSpend: ds, orgSpend: orgSpend(mgrId), remaining: E.round2(direct - ds), payroll: E.round2(rows.filter((r) => r.eligible).reduce((a, r) => a + r.salaryBase, 0)) },
     status: st, comment: rec.comment, locked, calibrationOverride: calibOverride && ['submitted', 'approved'].includes(st), canEdit: !locked && (u.id === mgrId || isAncestor || u.role === 'hr'),
     matrix: { bands: E.COMPA_BANDS.map((b) => b.label), factor: E.round2(f) }, rows,
@@ -165,12 +171,16 @@ function reopenForEdit(mgrId, u, what) {
   store.audit(u, 'CALIBRATION_EDIT', { mgrId, from: prev, what });
 }
 
-const FIELD = { merit: 'Merit %', promoTo: 'Promotion grade', promoPct: 'Promotion %', lump: 'Lump sum', note: 'Note' };
+const FIELD = { merit: 'Merit %', promoTo: 'Promotion grade', promoPct: 'Promotion %', lump: 'Lump sum', note: 'Note', bonus: 'Bonus score %', grant: 'Grant %' };
 export const FIELDS = Object.keys(FIELD);
 /** Pay entry after a change, with every value checked. With `blank`, an empty value removes the entry (spreadsheet upload). */
 export function applyPatch(e, old, patch, { blank = false } = {}) {
   const cur = { ...old }, LIM = { merit: [0, 100], promoPct: [0, 50], lump: [0, 10_000_000] }, empty = (k) => blank && (patch[k] === '' || patch[k] === null);
   for (const k of ['merit', 'promoPct', 'lump']) if (k in patch) { if (empty(k)) delete cur[k]; else cur[k] = V.num(patch[k], { min: LIM[k][0], max: LIM[k][1], name: k }); }
+  for (const [k, kind, max] of [['bonus', 'bonus', 200], ['grant', 'lti', 300]]) if (k in patch) {   // an empty score means the usual one for the rating, so it is never stored as 0
+    if (patch[k] === '' || patch[k] === null) { delete cur[k]; continue; }
+    if (!R.planFor(e, kind)) fail(400, `${e.name} is not in a ${k === 'bonus' ? 'bonus' : 'long-term incentive'} plan`); cur[k] = V.num(patch[k], { min: 0, max, name: FIELD[k] });
+  }
   if ('promoTo' in patch) {
     if (!patch.promoTo) cur.promoTo = null;
     else {
@@ -207,10 +217,11 @@ export function applyGuidelines(mgrId, { overwrite = false } = {}, u) {
   const s = S(); const sh = sheetFor(mgrId, u); if (!sh.canEdit) fail(409, 'Worksheet is locked');
   let n = 0; reopenForEdit(mgrId, u, { action: 'apply-guidelines' });
   for (const r of sh.rows) {
-    if (!r.eligible || r.id === u.id || (s.inputs[r.id]?.merit !== undefined && !overwrite)) continue;
+    if (!r.eligible || r.id === u.id) continue; const old = s.inputs[r.id] || {}, grant = r.grant && (old.grant === undefined || overwrite) ? { grant: r.grant.guide[1] } : null;
+    if (old.merit !== undefined && !overwrite) { if (grant) { store.putInput(r.id, { ...old, ...grant }); n++; } continue; }
     // budget-scaled target, capped at the guideline max; the minimum is a warning guardrail, not forced (forcing it can overshoot the budget)
     const merit = Math.max(0, Math.min(r.guideline.max, Math.round(r.guideline.target * 10) / 10));
-    store.putInput(r.id, { ...(s.inputs[r.id] || {}), merit }); n++;
+    store.putInput(r.id, { ...old, merit, ...grant }); n++;
   }
   store.audit(u, 'APPLY_GUIDELINES', { mgrId, count: n, overwrite }); store.save();
   return sheetFor(mgrId, u);
@@ -234,7 +245,8 @@ export function blockers(mgrId) {
   }
   const over = sh.budget.directSpend > sh.budget.direct + 0.5;
   if (over && S().cycle.budgetEnforcement === 'hard') out.push({ emp: '(budget)', code: 'OVER_BUDGET', p: { over: Math.round(sh.budget.directSpend - sh.budget.direct) }, msg: `Over budget by ${Math.round(sh.budget.directSpend - sh.budget.direct).toLocaleString()}` });
-  return { blockers: out, warnings: warns, over };
+  let late = over; for (const [k, code, what] of [['bonus', 'OVER_BONUS', 'Bonuses'], ['grant', 'OVER_GRANT', 'Grants']]) { const x = sh.rewards?.[k], by = x ? Math.round(x.spend - x.budget) : 0; if (by < 1) continue; late = true; (S().cycle.budgetEnforcement === 'hard' ? out : warns).push({ emp: '(budget)', code, msg: `${what} are over budget by ${by.toLocaleString('en-US')}`, p: { over: by } }); }
+  return { blockers: out, warnings: warns, over, late };
 }
 export function checkSheet(mgrId, u) { known(mgrId); if (!canView(u, mgrId)) fail(403, 'Outside your organization'); return blockers(mgrId); }
 export function submit(mgrId, u) {
@@ -243,8 +255,8 @@ export function submit(mgrId, u) {
   if (!sh.canEdit || u.id !== mgrId && u.role !== 'hr' && !t.chain(mgrId).includes(u.id)) fail(403, 'Cannot submit this worksheet');
   if (!mayEditState()) fail(409, 'Cycle is not accepting submissions');
   const b = blockers(mgrId); if (b.blockers.length) throw new HttpError(422, 'Fix blocking issues before submitting', b.blockers);
-  const n = nodeRec(mgrId); n.status = 'submitted'; n.submittedAt = new Date().toISOString(); n.submittedBy = u.name; n.overBudget = b.over; n.comment = undefined;
-  store.audit(u, 'SUBMIT', { mgrId, spend: sh.budget.directSpend, overBudget: b.over }); store.save();
+  const n = nodeRec(mgrId); n.status = 'submitted'; n.submittedAt = new Date().toISOString(); n.submittedBy = u.name; n.overBudget = b.late; n.comment = undefined;
+  store.audit(u, 'SUBMIT', { mgrId, spend: sh.budget.directSpend, overBudget: b.late }); store.save();
   return sheetFor(mgrId, u);
 }
 /** Who may approve/return a node. Nobody may act on a worksheet that decides their own pay. */
@@ -392,17 +404,19 @@ export function transition(to, u, opts = {}) {
     s.cycle.signoffs = []; s.cycle.execSignedOff = null;
     if (opts.reopen === 'all' && from !== 'finalized') reopenSubtree(t.root, `Cycle moved back to ${STATE_NAME(to)}`, u);
   }
+  if (j < i && s.cycle.letters) s.cycle.letters = null;   // figures may change again, so released letters are withdrawn
   s.cycle.state = to; store.audit(u, 'STATE', { from, to, reopen: opts.reopen || 'keep' }); store.save(); return s.cycle;
 }
 const STATE_NAME = (x) => ({ draft: 'Setup', planning: 'Manager Planning', calibration: 'Calibration', approval: 'Approvals', finalized: 'Finalized' }[x] || x);
 const nodesWithReports = () => S().emps.filter((e) => T().reports(e.id).length).map((e) => e.id);
+const signedRewards = () => { const x = R.teamRewards(S().emps); return x ? { bonus: x.bonus?.spend, grants: x.grant?.spend } : {}; };
 export function signOff(u) {
   need(u, 'exec', 'hr', 'board'); const s = S(), t = T();
   if (statusOf(t.root) !== 'approved') fail(422, 'Top-level organization must be approved before sign-off');
   if (t.reports(t.root).includes(u.id)) fail(403, 'Conflict of interest: your own pay is in the top-level worksheet');
   s.cycle.signoffs ||= [];
   if (s.cycle.signoffs.some((x) => x.id === u.id)) fail(409, 'You have already signed off');
-  s.cycle.signoffs.push({ id: u.id, by: u.name, title: u.title, at: new Date().toISOString(), cost: E.round2(orgSpend(t.root) + equityOf(Object.keys(s.inputs)).cost) });
+  s.cycle.signoffs.push({ id: u.id, by: u.name, title: u.title, at: new Date().toISOString(), cost: E.round2(orgSpend(t.root) + equityOf(Object.keys(s.inputs)).cost), ...signedRewards() });
   const want = s.cycle.requiredSignoffs || 2;
   s.cycle.execSignedOff = s.cycle.signoffs.length >= want ? s.cycle.signoffs.at(-1) : null;
   store.audit(u, 'SIGNOFF', { n: s.cycle.signoffs.length, of: want }); store.save(); return s.cycle;
@@ -460,7 +474,7 @@ export function dashboard(scopeId, u) {
     equity: equityFor(ids, (e) => { const x = eff(e); return { ...x, newSalary: x.newSalary ?? e.salary + x.recurring, newMid: x.newMid || e.mid, newGrade: x.newGrade || e.grade }; }),
     nationalisation: nationalisation(emps, eff),
     orgs: t.childMgrs(scopeId).map((c) => orgTree(c, u, 0)),
-    equityAdj: equityOf(ids),
+    equityAdj: equityOf(ids), rewards: R.teamRewards(ids.map((i) => t.byId.get(i))),
     pending: mgrs.filter((m) => statusOf(m) === 'submitted' && (t.chain(m).includes(u.id) || u.role !== 'manager')).map((m) => ({ id: m, name: t.byId.get(m).name })),
   };
 }
@@ -514,7 +528,7 @@ export function approvals(u, limit = 200) {
     if (!canApprove && !canReturn) continue;
     const e = t.byId.get(id), n = S().nodes[id] || {};
     out.push({ id, name: e.name, nameAr: e.nameAr, title: e.title, level: e.grade, headcount: t.reports(id).length, budget: E.directBudget(S().budgets, t, id), spend: directSpend(id), flags: t.reports(id).reduce((a, r) => a + row(t.byId.get(r)).flags.length, 0),
-      equity: equityOf(t.reports(id)).cost, waitingOn: t.childMgrs(id).filter((c) => statusOf(c) !== 'approved').length, submittedAt: n.submittedAt, submittedBy: n.submittedBy, canApprove, canReturn });
+      equity: equityOf(t.reports(id)).cost, rewards: rewardsOf(id), waitingOn: t.childMgrs(id).filter((c) => statusOf(c) !== 'approved').length, submittedAt: n.submittedAt, submittedBy: n.submittedBy, canApprove, canReturn });
   }
   out.sort((a, b) => Number(b.canApprove) - Number(a.canApprove) || a.waitingOn - b.waitingOn || a.level - b.level || a.name.localeCompare(b.name));
   return { total: out.length, items: out.slice(0, limit) };
@@ -523,7 +537,7 @@ export const auditLog = (u) => { need(u, 'hr', 'exec', 'board'); return S().audi
 
 /* ---------------- Fusion ---------------- */
 export function results() {
-  return S().emps.filter((e) => e.eligible && e.managerId).map((e) => ({ id: e.id, ...row(e).r })).filter((r) => r.cost > 0);
+  return S().emps.filter((e) => e.managerId).map((e) => { const b = R.rewardOf(e).bonus; return { id: e.id, ...row(e).r, ...(e.eligible ? {} : { cost: 0, recurring: 0, lump: 0, newGrade: e.grade }), bonus: b?.amount || 0, bonusDate: b?.payDate }; }).filter((r) => r.cost > 0 || r.bonus > 0);
 }
 /** Once Fusion has accepted anything, going back would leave its records and ours disagreeing about someone's pay. */
 let publishing = false;
@@ -534,14 +548,14 @@ export function resetAll(u) { need(u, 'hr'); if (publishing) fail(409, 'Changes 
 
 export function fusionStatus(u) {
   need(u, 'hr');
-  const s = S(), changes = planned(), n = { SALARY: 0, ASSIGNMENT: 0, LUMP_SUM: 0 }, load = { accepted: 0, rejected: 0, needs_hdl: 0, sending: 0, waiting: 0 }, rejected = [];
+  const s = S(), changes = planned(), n = { SALARY: 0, ASSIGNMENT: 0, LUMP_SUM: 0, BONUS: 0 }, load = { accepted: 0, rejected: 0, needs_hdl: 0, sending: 0, waiting: 0 }, rejected = [];
   for (const c of changes) {
     n[c.type]++; const l = s.lines.get(fusion.lineKey(c)); load[l?.status || 'waiting']++;
     if (l?.status === 'rejected' && rejected.length < 200) rejected.push({ employeeId: c.employeeId, name: c.name, type: c.type, error: l.error, attempts: l.attempts });
   }
   if (s.cycle.state === 'published') load.waiting = 0;   // published before line-by-line results were kept
   return {
-    mode: fusion.mode(), state: s.cycle.state, publishing, changes: changes.length, counts: { salary: n.SALARY, assignment: n.ASSIGNMENT, lumpSum: n.LUMP_SUM }, totals: fusion.totals(changes), baseCurrency: s.cycle.currency,
+    mode: fusion.mode(), state: s.cycle.state, publishing, changes: changes.length, counts: { salary: n.SALARY, assignment: n.ASSIGNMENT, lumpSum: n.LUMP_SUM, bonus: n.BONUS }, totals: fusion.totals(changes), baseCurrency: s.cycle.currency,
     load, started: s.lines.size > 0, rejected, simulations: fusion.mode() === 'live' ? [] : fusion.SIMULATIONS, mapping: mappingCount(),
     files: Object.entries(fusion.buildHdlFiles(changes)).map(([name, text]) => ({ name, rows: text.split('\n').length - 2 })),
     log: s.fusionLog.slice(0, 20), published: s.cycle.state === 'published',

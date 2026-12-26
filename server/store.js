@@ -49,7 +49,7 @@ function build() {
   return { cycle, emps, inputs: {}, budgets: autoAllocate(emps, tree, total, cycle), nodes: {}, audit: [], fusionLog: [], lines: new Map(), seq: 1, ...emptyRows() };
 }
 /** Smaller tables: each is a Map of rows by id, changed only through putRow() and dropRow(). */
-const ROWS = ['delegations', 'notices', 'worksheet_comments', 'saved_models', 'calibration_sessions', 'calibration_moves', 'market_surveys', 'pay_ranges'];
+const ROWS = ['delegations', 'notices', 'worksheet_comments', 'saved_models', 'calibration_sessions', 'calibration_moves', 'market_surveys', 'pay_ranges', 'reward_plans', 'job_events', 'lti_awards', 'pay_requests'];
 const emptyRows = () => Object.fromEntries(ROWS.map((t) => [t, new Map()]));
 
 /* ---------------- reading ---------------- */

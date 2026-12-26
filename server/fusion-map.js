@@ -30,7 +30,7 @@ export const MAP = {
   hdlElement: { via: 'ElementEntry.dat', object: 'ElementEntry', fields: [f('assignmentNumber', 'AssignmentNumber'), f('element', 'ElementName'), f('dateFrom', 'EffectiveStartDate', 'assumed', { as: 'date' }), f('amount', 'EntryValue', 'assumed', { as: 'amount' })] },
 };
 /** Values, not field names, that also have to be confirmed in the tenant. */
-export const VALUES = [f('Action for a promotion', 'PROMOTION'), f('Action for a salary change', 'CHANGE_SALARY'), f('Open-ended date', '4712-12-31'), f('Component codes', 'BASIC, HOUSING, TRANSPORT'), f('Grade code format', 'G{n}'), f('Lump sum element', 'Merit Lump Sum')];
+export const VALUES = [f('Action for a promotion', 'PROMOTION'), f('Action for a salary change', 'CHANGE_SALARY'), f('Open-ended date', '4712-12-31'), f('Component codes', 'BASIC, HOUSING, TRANSPORT'), f('Grade code format', 'G{n}'), f('Lump sum element', 'Merit Lump Sum'), f('Bonus element', 'Annual Bonus')];
 
 const at = (o, path) => path.split('.').reduce((x, k) => x?.[k], o);
 /** Fusion record -> flat object with our names (dots kept). */

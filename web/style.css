@@ -156,3 +156,15 @@ button.alert.talkc{background:var(--info-bg);color:var(--info)}.calc,.how{margin
 @media(prefers-reduced-motion:no-preference){.meter i,.hb i,.cg i{transition:width .2s,height .2s}}
 @media(forced-colors:active){.meter i,.hb i,.cg i,.rng i,.legend i{forced-color-adjust:none}}
 .nw{white-space:nowrap}
+
+/* bonus, off-cycle, letters */
+.row.mid{justify-content:center}p.mid{text-align:center;margin-top:12px}.sect{border-top:1px solid var(--line);padding:4px 0}.sect summary{cursor:pointer;padding:10px 0;font:600 14px/1.4 var(--brand);color:var(--pri)}.sect .sub{margin-bottom:8px}.sect .tw+button{margin:10px 0}.sect td{padding:5px 8px}input.txt{width:100%;min-width:190px}
+.checks.two2{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}.fld.inline{display:flex;align-items:center;gap:8px}.fld.inline select{width:auto}.dlg-a.row{gap:8px}.rwline{display:flex;gap:4px 18px;flex-wrap:wrap;margin-top:8px;font-size:13px;color:var(--mute)}.rwline b{color:var(--ink)}.rwline .bad,.rwline .bad b{color:var(--err)}
+.pay{margin:8px 0 14px}.pay th[scope=row]{font-weight:400}.pay .tot>*{border-top:2px solid var(--line)}.how1+.how1{margin-top:12px}#print{display:none}
+.letter{max-width:760px;margin:0 auto 24px;padding:44px 52px;background:var(--card);border-radius:16px;box-shadow:var(--lift);font-size:15px;line-height:1.6}.letter header,.letter footer{display:flex;justify-content:space-between;gap:16px;align-items:flex-end}.letter header{border-bottom:3px solid var(--gold);padding-bottom:12px;margin-bottom:24px}.letter header b{font:600 18px/1.3 var(--brand);color:var(--pri)}.letter h2{font-size:24px;font-weight:400;color:var(--pri)}.letter footer{margin-top:32px}.letter .draft{background:var(--warn-bg);color:var(--warn);border-radius:8px;padding:6px 12px;margin:0 0 16px}
+@media(max-width:640px){.letter{padding:22px 16px}.pay th,.pay td{padding:8px 4px;white-space:normal}.sect .stack tbody tr>*{text-align:start}.stack td .txt,.stack td[data-l] .in{width:100%;min-width:0}.fld.inline{flex:1 1 100%}.fld.inline select{flex:1}.dlg-a.row .sp{display:none}}
+@media print{
+  :root,:root[data-theme=dark]{color-scheme:light;--card:#fff;--bg:#fff;--ink:#222;--mute:#5f5f5f;--line:#ccc;--pri:#034ea2;--gold:#daa900;--warn:#8a4000;--warn-bg:#fdeadb}
+  body{display:block}.top,nav,#toast,#tip,.skip,.noprint,.wsmini{display:none!important}main{padding:0}body:has(#print:not(:empty)) #view>*:not(:has(#print)){display:none}body:has(#print:not(:empty)) .card{box-shadow:none;padding:0}body:has(#print:not(:empty)) .card>*:not(#print){display:none}#print{display:block}
+  .letter{box-shadow:none;border-radius:0;max-width:none;margin:0;padding:0;break-after:page}.letter:last-child{break-after:auto}
+}

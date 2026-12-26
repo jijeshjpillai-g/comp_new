@@ -1,6 +1,6 @@
 # CompFlow roadmap: closing the gap to best-in-class
 
-Written 2026-12-26. Phases 0 to 3 are built, apart from the Arabic review. Phases 4–7 are proposed.
+Written 2026-12-26. Phases 0 to 5 are built, apart from the reviews and sign-offs listed under each phase. Phases 6 and 7 are proposed.
 
 **Agreed 2026-12-26**
 - Phases 0–6 are a proof of concept on synthetic data, with Oracle Fusion mocked.
@@ -34,7 +34,7 @@ Compared with Oracle Workforce Compensation (Redwood), SAP SuccessFactors Compen
 | Approval queue with spend, flags and blocked teams | – | 🆕 | 1 |
 | Bulk approval, delegation, reminders | Oracle (proxy) | 🆕 reminders inside CompFlow only | 3 |
 | Configurable approval route | SAP | ❌ fixed bottom-up | 6 |
-| Several plans at once, off-cycle changes | Workday | ❌ one cycle | 5 |
+| Several plans at once, off-cycle changes | Workday | 🆕 several bonus and long-term plans inside one cycle; off-cycle changes with two approvals | 5 |
 | Change log with who, when, before and after | SAP, Oracle | ✅ | – |
 | **Insight** | | | |
 | Increase by rating, compa-ratio distribution, live dashboard | SAP, Workday, Pave | ✅ charts 🆕 | 1 |
@@ -43,10 +43,10 @@ Compared with Oracle Workforce Compensation (Redwood), SAP SuccessFactors Compen
 | Pay equity analysis across groups | Workday, beqom | ✅ adjusted gap, groups, costed fixes 🆕; method not signed off | 4 |
 | Market data, job pricing, pay ranges | Workday, Pave | ✅ survey upload and range builder 🆕; no live provider | 4 |
 | **Total rewards** | | | |
-| Bonus plans with goals, proration and payout forecasts | SAP, Workday | ❌ | 5 |
-| Long-term incentives | SAP, beqom | ❌ | 5 |
-| Pay letters and personal statements | SAP, Oracle, Workday, Pave | ❌ | 5 |
-| Total rewards portal for employees | Pave | ❌ | 5 |
+| Bonus plans with goals, proration and payout forecasts | SAP, Workday | 🆕 sample plans until yours are entered | 5 |
+| Long-term incentives | SAP, beqom | 🆕 grants, vesting, cost by year; accounting not confirmed | 5 |
+| Pay letters and personal statements | SAP, Oracle, Workday, Pave | 🆕 English and Arabic; wording not approved | 5 |
+| Total rewards portal for employees | Pave | 🟡 one page per person, after HR releases letters | 5 |
 | **AI** | | | |
 | Compensation analyst assistant | Oracle, Workday, Pave | ❌ | 6 |
 
@@ -105,22 +105,35 @@ Limits to know about:
 - New pay ranges change guidelines, but budgets already given to managers are not split again.
 - The phone layout was tested in Chrome at phone size, not on physical phones.
 
-### Phase 5: Total rewards (L, three releases)
+### Phase 5: Total rewards (built; rules and wording await sign-off)
+An automated test checks more than 1,500 people: the worksheet, the letter and the Fusion file agree to the last decimal, including three-decimal currencies. Nothing changes until HR adds a plan.
+
 **5a. Bonus**
-- Plans with eligibility, target % by grade, and company, division and personal goals
-- Thresholds, caps, proration for joiners, leavers and transfers, and payout forecasts
-- Bonus budget and columns in the same worksheet and approval flow
+- ✅ Plans with eligibility, target % by grade, and company, division and personal goals
+- ✅ Thresholds, caps, proration for joiners, leavers and transfers, and payout forecasts
+- ✅ Bonus budget and columns in the same worksheet and approval flow
 
 **5b. Long-term incentives**
-- Award types, eligibility and grant guidelines by grade
-- Grant budget, vesting schedules, performance conditions, and rules for leavers
-- Current value and vesting timeline per person; cost by year for Finance
+- ✅ Award types, eligibility and grant guidelines by grade
+- ✅ Grant budget, vesting schedules, performance conditions, and rules for leavers
+- ✅ Current value and vesting timeline per person; cost by year for Finance
 
 **5c. Communication and further plans**
-- English and Arabic pay letters, and an employee statement showing pay, bonus and incentives together
-- Several concurrent plans and off-cycle changes
+- ✅ English and Arabic pay letters, and an employee statement showing pay, bonus and incentives together
+- ✅ Several concurrent plans and off-cycle changes
 
 *Done when* one person's merit, bonus, grant and letter agree to the last decimal.
+
+Limits to know about:
+- **The sample plans are invented.** Replace them with your own rules before anyone relies on a figure. Formulas, worked examples and open questions are in `docs/REWARD_METHODS.md`.
+- **Finance must confirm the accounting.** The cost by year is a planning estimate.
+- **Legal must approve the letter wording**, in both languages.
+- The bonus uses basic salary on the last day of the bonus year, not pay earned during the year.
+- Goal results are typed in by HR. There is no link to a finance or performance system.
+- Grants do not go to Fusion; HR downloads them as a file. Off-cycle changes are loaded with separate files.
+- Grants made in this cycle are not carried into the next one automatically. Upload them as earlier awards.
+- An off-cycle raise does not re-split budgets already given to managers.
+- Letters are read on screen, printed or saved as PDF from the browser. They are not e-mailed.
 
 ### Phase 6: Assistant and self-service setup (M)
 Questions in plain language, anomaly detection, drafted justifications, configurable approval routes, and eligibility rules without code.
@@ -170,10 +183,11 @@ The folder limits are instructions, not technical locks. The two reviewers have 
 |---|---|---|
 | Which market data provider? | Before real use | Reuse an existing survey subscription; synthetic data until then |
 | Who signs off the pay equity method and its legal use? | Before real use | A compensation specialist and counsel, using `docs/PAY_METHODS.md` |
-| Which bonus plans, goals and payout rules? | Phase 5a | Share current plan documents; otherwise model one typical retail plan |
-| Which long-term incentives: shares, phantom shares or deferred cash? | Phase 5b | Start with the type you use today |
-| Who confirms accounting and tax treatment of incentives? | Phase 5b | Finance; CompFlow should not assume it |
+| Which bonus plans, goals and payout rules? | Before real use | Share current plan documents; invented sample plans until then |
+| Which long-term incentives: shares, phantom shares or deferred cash? | Before real use | All three are supported; start with the type you use today |
+| Who confirms accounting and tax treatment of incentives? | Before real use | Finance; CompFlow should not assume it |
 | May pay data go to an AI model, and where hosted? | Before Phase 6 uses real data | Ask Legal early; synthetic data is fine for the proof of concept |
+| Who approves the pay letter wording? | Before real use | Legal and HR, in English and Arabic |
 | Who accepts the proof of concept, and against what? | Phase 7 | Agree the criteria during Phase 2 |
 | Fusion test tenant and Oracle Database environment | Phase 7 | Request during Phase 5 |
 

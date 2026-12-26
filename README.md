@@ -9,9 +9,10 @@ Zero runtime dependencies (Node ≥ 22.13). Run: `npm start` (or `npm run dev` t
 ## Experience by role
 | Role | What they get |
 |---|---|
-| **Manager** | Worksheet with matrix guidelines (merit × performance × compa-ratio), live budget bar, filters, column chooser, position in range, employee details, CSV export and upload, promotion/lump sum, saved models, currency switch, calculation steps, salary history, comments with files, policy flags, notes, review before submit; bulk approval, reminders, a stand-in while away; re-split budget to sub-managers |
-| **HR** | Cockpit: cycle state machine, pool %, matrix & FX config, exceptions, org progress, calibration sessions, pay equity analysis and fixes, market survey and pay ranges, Fusion HDL/REST publish, audit trail |
+| **Manager** | Worksheet with matrix guidelines (merit × performance × compa-ratio), live budget bar, filters, column chooser, position in range, employee details, CSV export and upload, promotion/lump sum, bonus score and long-term grant, saved models, currency switch, calculation steps, salary history, comments with files, policy flags, notes, review before submit; bulk approval, reminders, a stand-in while away; re-split budget to sub-managers |
+| **HR** | Cockpit: cycle state machine, pool %, matrix & FX config, exceptions, org progress, calibration sessions, pay equity analysis and fixes, market survey and pay ranges, bonus and long-term incentive plans, pay letters, off-cycle approvals, Fusion HDL/REST publish, audit trail |
 | **Executive** | Dashboard: budget vs projected, pay-for-performance, compa-ratio shift, equity gap, scenario planner, sign-off |
+| **Everyone** | Their own letter and statement (pay, bonus, awards) once HR releases them |
 | **Board** | Approves the top (CEO) worksheet, co-signs the cycle |
 
 ## Key behaviours
@@ -19,18 +20,21 @@ Zero runtime dependencies (Node ≥ 22.13). Run: `npm start` (or `npm run dev` t
 - Segregation of duties: nobody approves/returns/signs a worksheet that decides their own pay; 2 distinct sign-offs to finalize
 - Calibration edits reopen the node and reset ancestor approvals (audited)
 - Pay equity adjustments come from a separate HR pool and never use a manager's budget
+- Bonus and grant budgets are separate from merit. Nothing changes until HR adds a plan (Bonus and incentives page)
+- Off-cycle raises, promotions and payments need two different people: a manager above and HR
 - Works on phones: bottom menu, tables as cards
 - Multi-currency (employee currency, cycle FX, roll-ups in AED); allowances (housing/transport) shown separately – merit applies to basic, optionally linked allowances; nationalisation share/targets and increase gap
 - English / Arabic (RTL) UI (language selector; `?lang=ar`)
 - Fusion adapter: `FUSION_MODE=mock` (default) or `live`; HDL `Assignment.dat`, `Salary.dat`, `SalaryComponent.dat`, `ElementEntry.dat`; REST `POST /salaries`. Rejected and interrupted loads can be practised with the mock, and a retry sends only what Fusion has not accepted
 
 ## Scripts
-`npm test` (96 tests: engine, teamwork, calibration, equity and market, domain invariants, storage and recovery, Fusion loads, regression, security, performance, full cycle) · `npm run qa` (browser QA, three parts side by side: a full plan-to-approval run, calibration, equity, market and phone layout, and personas × routes × en/ar × desktop/mobile, axe, XSS) · `npm run bench` (26k). QA plan and skills: `docs/QA_PLAN.md`; results: `docs/QA_REPORT.md`.
+`npm test` (109 tests: engine, teamwork, calibration, equity and market, bonuses, grants, letters and off-cycle changes, domain invariants, storage and recovery, Fusion loads, regression, security, performance, full cycle) · `npm run qa` (browser QA, four parts side by side: a full plan-to-approval run, calibration, equity, market and phone layout, total rewards, and personas × routes × en/ar × desktop/mobile, axe, XSS) · `npm run bench` (26k). QA plan and skills: `docs/QA_PLAN.md`; results: `docs/QA_REPORT.md`.
 
 ## Caveats (read before production)
 - **Fusion field names/HDL attributes are unverified against a real tenant** – validate with your pod's REST describe and HDL templates.
 - Reminders are shown inside CompFlow only; nothing is e-mailed. Attachments (2 MB each) are checked for type but not scanned for viruses. Salary history comes from the mock and is invented.
 - **The pay equity method is not signed off.** Have a compensation specialist and legal counsel review `docs/PAY_METHODS.md` before using it with real pay. Market figures are invented until a survey is uploaded.
+- **The sample bonus and long-term plans are invented, and the letter wording is not approved.** Replace the plans with your own rules, have Finance confirm the yearly cost of awards, and have Legal approve the letters. Methods: `docs/REWARD_METHODS.md`.
 - Demo auth is an `X-User` header (spoofable). `AUTH_MODE=oidc` intentionally fails closed (501) until a token verifier is wired in.
 - Rate/body limits are per-process; FX rates are maintained manually (pegged currencies); accessibility was checked with automated tools only; Arabic UI text is unreviewed by a native speaker.
 - Pay amounts round half up to the currency's decimals (3 for KWD, BHD and OMR, 2 otherwise). Confirm this rule with payroll before go-live.

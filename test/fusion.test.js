@@ -64,8 +64,8 @@ test('the REST call and the file load send the same salary: basic plus allowance
 test('totals are kept per currency, and only added up in AED', () => {
   const pick = (c) => emps.find((e) => e.currency === c && e.eligible && e.managerId), a = pick('AED'), k = pick('KWD');
   const r = fusion.totals(fusion.buildChanges(emps, [result(a), result(k, { recurring: 8.35, newSalary: k.salary + 8.35, lump: 0.835 })], cyc));
-  assert.deepEqual(r.byCurrency, [{ currency: 'AED', recurring: 100, lump: 0 }, { currency: 'KWD', recurring: 8.35, lump: 0.835 }]);   // 1 AED = 0.0835 KWD
-  assert.deepEqual(r.base, { recurring: 200, lump: 10 });
+  assert.deepEqual(r.byCurrency, [{ currency: 'AED', recurring: 100, lump: 0, bonus: 0 }, { currency: 'KWD', recurring: 8.35, lump: 0.835, bonus: 0 }]);   // 1 AED = 0.0835 KWD
+  assert.deepEqual(r.base, { recurring: 200, lump: 10, bonus: 0 });
 });
 
 test('every Fusion field in use is in the mapping file and marked unverified', () => {

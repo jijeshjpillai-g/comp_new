@@ -1,6 +1,7 @@
 // Manager worksheet: frozen name column, live budget, filters, column chooser, details drawer, in-place saves.
 import { $, $$, app, api, t, esc, nm, fmt, money, ltr, pct, chip, meter, tw, head, icon, rangeBar, toast, msg, report, ask, pref, day, tf, flagMsg } from './ui.js';
 import { openComments, openModels, openUpload, mountThread } from './team.js';
+import { bonusHow } from './rewards.js';
 
 /** Currency the amounts are shown in; 'local' is each person's own. What people type stays in the person's currency. */
 let shownIn = pref.get('ws-cur', 'local');
@@ -31,6 +32,10 @@ const COLS = [
   { k: 'eq', label: 'Equity', cls: 'n', live: 1, when: (s) => s.rows.some((r) => r.input.equity), html: (r) => (r.input.equity ? pct(r.input.equity, 2) : '–') },
   { k: 'newb', label: 'New basic', cls: 'n', live: 1, html: (r) => `<b>${fmt(conv(r, r.result.newSalary))}</b>${r.result.recurring > 0 ? `<br><small class="up">${ltr('+' + r.result.totalPct.toFixed(1) + '%')}</small>` : ''}` },
   { k: 'cash', label: 'Total cash', opt: 1, cls: 'n', live: 1, html: (r) => fmt(conv(r, r.totalCashAfter)) },
+  { k: 'bonus', label: 'Bonus score %', cls: 'n', own: 'bonus', when: (s) => s.rows.some((r) => r.bonus), html: (r) => (r.bonus.why ? '–' : field('bonus', 'Bonus score %', r, `placeholder="${r.bonus.guide[1]}" data-tip="${t('Guideline')} ${r.bonus.guide[0]}–${r.bonus.guide[2]}%"`)) },
+  { k: 'bonusAmt', label: 'Bonus', opt: 1, cls: 'n', live: 1, when: (s) => s.rows.some((r) => r.bonus), sort: (r) => r.bonus?.base ?? -1, html: (r) => (r.bonus ? fmt(conv(r, r.bonus.amount)) : '–') },
+  { k: 'grant', label: 'Grant %', cls: 'n', own: 'grant', when: (s) => s.rows.some((r) => r.grant), html: (r) => field('grant', 'Grant %', r, `data-tip="${t('Guideline')} ${r.grant.guide[0]}–${r.grant.guide[2]}%"`) },
+  { k: 'grantAmt', label: 'Grant', opt: 1, cls: 'n', live: 1, when: (s) => s.rows.some((r) => r.grant), sort: (r) => r.grant?.base ?? -1, html: (r) => (r.grant?.value ? fmt(conv(r, r.grant.value)) : '–') },
   { k: 'note', label: 'Note', opt: 1, input: 1, html: (r) => `<input class="note" aria-label="${t('Note')} – ${esc(r.name)}" data-k="note" maxlength="500" placeholder="${t('Add a reason')}" value="${esc(r.input.note || '')}" ${sheet.canEdit ? '' : 'disabled'}>` },
 ];
 /** What each field showed when it was last drawn. Sent with an edit, so the server can tell when someone else changed it in between. */
@@ -46,12 +51,13 @@ function rowsShown() {
 }
 const th = (k, label, cls, sortable) => `<th class="${cls || ''}" ${view.sort === k ? `aria-sort="${view.dir > 0 ? 'ascending' : 'descending'}"` : ''}>${sortable ? `<button class="sort" data-act="ws-sort" data-sort="${k}">${t(label)}${view.sort === k ? (view.dir > 0 ? ' ↑' : ' ↓') : ''}</button>` : t(label)}</th>`;
 function tableHtml() {
-  for (const r of sheet.rows) for (const c of COLS) if (c.input) seen.set(`${r.id}|${c.k}`, shown(r, c.k));
+  for (const r of sheet.rows) for (const c of COLS) if (c.input || c.own) seen.set(`${r.id}|${c.k}`, shown(r, c.k));
   const cs = cols(), rows = rowsShown(), inputs = cs.filter((c) => c.input).length;
   return `<table class="ws"><thead><tr>${th('name', 'Employee', 'stick', true)}${cs.map((c) => th(c.k, c.label, c.cls, !!c.sort)).join('')}</tr></thead><tbody>${rows.map((r) => {
     let merged = false;
     return `<tr data-id="${esc(r.id)}" class="${r.eligible ? '' : 'off'}"><th scope="row" class="stick"><button class="name" data-act="ws-detail">${nm(r)}</button>${r.isManager ? ` <a class="go" href="#/worksheet/${esc(r.id)}" aria-label="${t('Open team worksheet')} – ${esc(r.name)}" data-tip="${t('Open team worksheet')}">${icon('worksheet')}</a>` : ''}<small>${esc(r.title)}</small></th>${cs.map((c) => {
       if (c.input && !r.eligible) { if (merged) return ''; merged = true; const n = cs.filter((x) => x.input && x.k !== 'note').length; return c.k === 'note' ? '<td></td>' : `<td colspan="${n}"><span class="chip">${esc(t(r.ineligibleReason))}</span></td>`; }
+      if (c.own && !r[c.own]) return '<td class="n">–</td>';
       return `<td class="${c.cls || ''}" ${c.live ? `data-c="${c.k}"` : ''}>${c.html(r)}</td>`;
     }).join('')}${!r.eligible && inputs && cs.some((c) => c.k === 'note') && cs.filter((c) => c.input).length > 1 ? '<td></td>' : ''}</tr>`;
   }).join('') || `<tr><td colspan="${cs.length + 1}">${t('No one matches these filters')}</td></tr>`}</tbody></table>`;
@@ -60,8 +66,11 @@ function statsHtml() {
   const b = sheet.budget, el = sheet.rows.filter((r) => r.eligible), pay = el.reduce((a, r) => a + r.salaryBase, 0), done = el.filter(planned).length;
   const merit = pay ? el.reduce((a, r) => a + r.salaryBase * Number(r.input.merit || 0), 0) / pay : 0, flags = sheet.rows.reduce((a, r) => a + r.flags.length, 0), over = b.remaining < -0.5;
   return `<div class="stats"><div><span>${t('Allocated')}</span><b>${fmt(planIn(b.directSpend))}</b><small>${t('of')} ${fmt(planIn(b.direct))} ${esc(planCur())}</small></div><div class="${over ? 'bad' : ''}"><span>${over ? t('Over budget') : t('Remaining')}</span><b>${fmt(Math.abs(planIn(b.remaining)))}</b><small>${esc(planCur())}</small></div>
-    <div><span>${t('Average merit')}</span><b>${pct(merit)}</b><small>${t('of eligible payroll')}</small></div><div><span>${t('Planned')}</span><b>${ltr(done + ' / ' + el.length)}</b><small>${t('eligible employees')}</small></div><div class="${flags ? 'att' : ''}"><span>${t('Flags')}</span><b>${fmt(flags)}</b><small>${flags ? t('to review') : t('No issues')}</small></div></div>${meter(b.directSpend, b.direct, t('Budget'))}${sheet.equity.n ? `<p class="sub eqn">${tf(t('Plus {x} AED of equity adjustments for {n} people, paid from the central pool.'), { x: fmt(sheet.equity.cost), n: sheet.equity.n })}</p>` : ''}`;
+    <div><span>${t('Average merit')}</span><b>${pct(merit)}</b><small>${t('of eligible payroll')}</small></div><div><span>${t('Planned')}</span><b>${ltr(done + ' / ' + el.length)}</b><small>${t('eligible employees')}</small></div><div class="${flags ? 'att' : ''}"><span>${t('Flags')}</span><b>${fmt(flags)}</b><small>${flags ? t('to review') : t('No issues')}</small></div></div>${meter(b.directSpend, b.direct, t('Budget'))}${sheet.equity.n ? `<p class="sub eqn">${tf(t('Plus {x} AED of equity adjustments for {n} people, paid from the central pool.'), { x: fmt(sheet.equity.cost), n: sheet.equity.n })}</p>` : ''}${rewardLine()}`;
 }
+/** Bonus and grants have their own budgets: what target scores and target grants would cost. */
+const rewardParts = () => Object.entries({ bonus: t('Bonus'), grant: t('Grants') }).filter(([k]) => sheet.rewards?.[k]).map(([k, l]) => { const x = sheet.rewards[k]; return { l, x, over: x.spend - x.budget >= 1 }; });
+const rewardLine = () => { const p = rewardParts(); return p.length ? `<div class="rwline">${p.map(({ l, x, over }) => `<span class="${over ? 'bad' : ''}">${l}: <b>${fmt(planIn(x.spend))}</b> ${t('of')} ${fmt(planIn(x.budget))} ${esc(planCur())}${over ? ` · ${t('Over budget')}` : ''}</span>`).join('')}</div>` : ''; };
 /** Phones: what is left and the submit button stay in reach while scrolling. */
 const miniHtml = () => { const b = sheet.budget, over = b.remaining < -0.5; return `<div class="sp ${over ? 'bad' : ''}"><span>${over ? t('Over budget') : t('Remaining')}</span> <b>${fmt(Math.abs(planIn(b.remaining)))}</b> <small>${esc(planCur())}</small>${meter(b.directSpend, b.direct, t('Budget'))}</div><button data-act="ws-submit" ${sheet.canEdit ? '' : 'disabled'}>${t('Submit')}</button>`; };
 const subHtml = () => `${esc(sheet.manager.title)}${sheet.manager.site ? ' · ' + esc(sheet.manager.site) : ''} · ${chip(sheet.status)}${sheet.locked ? ` <span class="chip warn">${t('locked')}</span>` : ''}${sheet.comment ? ` · ${esc(sheet.comment)}` : ''}`;
@@ -95,7 +104,7 @@ function patch() {
 }
 function save(el) {
   const emp = el.closest('tr').dataset.id, k = el.dataset.k, id = sheet.manager.id, raw = el.value;
-  const value = k === 'note' ? raw : k === 'promoTo' ? raw || null : raw.trim() === '' ? 0 : raw;
+  const value = k === 'note' ? raw : k === 'promoTo' ? raw || null : raw.trim() === '' && !['bonus', 'grant'].includes(k) ? 0 : raw.trim();
   const key = `${emp}|${k}`, settle = (s) => { sheet = s; const r = s.rows.find((x) => x.id === emp); if (el.value === raw) el.value = shown(r, k); seen.set(key, shown(r, k)); patch(); };
   queue = queue.then(async () => {
     try {
@@ -117,8 +126,13 @@ function detail(r) {
     <h3>${t('Position in range')}</h3>${rangeBar(r)}<div class="legend"><span><i class="b0"></i>${t('Before')}</span><span><i class="b1"></i>${t('After')}</span></div>
     <dl>${fact('Pay range', `${ltr(`${fmt(r.min)} – ${fmt(r.mid)} – ${fmt(r.max)}`)} ${cur}`)}${fact('Compa', ltr(`${r.compa} → ${n.newCompa}`))}${fact('Market median (P50)', `${fmt(r.marketP50)} ${cur}`)}${fact('Pay vs market', pct(r.marketRatio * 100, 0))}</dl>
     <h3>${t('Pay change')}</h3><dl>${fact('Basic', `${m(r.salary)} ${cur}`)}${fact('Merit', `${m(n.meritAmt)} (${pct(n.merit)})`)}${fact('Promotion', n.promoAmt ? `${m(n.promoAmt)} (G${n.newGrade})` : '–')}${n.equityAmt ? fact('Equity adjustment', `${m(n.equityAmt)} (${pct(r.input.equity, 2)})`) : ''}${fact('Lump', n.lump ? m(n.lump) : '–')}${fact('New basic', `<b>${m(n.newSalary)}</b> ${cur}`)}${fact('Allowances', `${m(r.housing + r.transport + (n.allowDelta || 0))} ${cur}`)}${fact('Total cash', `${m(r.totalCashAfter)} ${cur}`)}</dl>
-    <h3>${t('Context')}</h3><dl>${fact('Perf', r.perf)}${fact('Potential', esc(t(r.potential)))}${fact('Guideline', `${ltr(`${r.guideline.min}–${r.guideline.max}%`)} · ${t('Target')} ${pct(r.guideline.target)}`)}${fact('Hired', day(r.hireDate))}${fact('Last increase', day(r.lastIncreaseDate))}${fact('Nationality', esc(t(r.nationality)))}${fact('Note', esc(r.input.note || '–'))}</dl>
-    <h3>${t('How this was calculated')}</h3><div data-steps class="sub">${t('Loading…')}</div><h3>${t('Salary history')}</h3><div data-hist class="sub">${t('Loading…')}</div><h3>${t('Comments')}</h3><div class="dlg-e"></div><div data-talk></div>` });
+    ${rewardFacts(r, m, cur)}<h3>${t('Context')}</h3><dl>${fact('Perf', r.perf)}${fact('Potential', esc(t(r.potential)))}${fact('Guideline', `${ltr(`${r.guideline.min}–${r.guideline.max}%`)} · ${t('Target')} ${pct(r.guideline.target)}`)}${fact('Hired', day(r.hireDate))}${fact('Last increase', day(r.lastIncreaseDate))}${fact('Nationality', esc(t(r.nationality)))}${fact('Note', esc(r.input.note || '–'))}</dl>
+    <h3>${t('How this was calculated')}</h3><div data-steps class="sub">${t('Loading…')}</div>${r.id === app.me.id ? '' : `<p><a href="#/statement/${esc(r.id)}" data-close>${t('Statement and letter')}</a></p>`}<h3>${t('Salary history')}</h3><div data-hist class="sub">${t('Loading…')}</div><h3>${t('Comments')}</h3><div class="dlg-e"></div><div data-talk></div>` });
+}
+/** Bonus score by part, and the grant, for the details panel. */
+function rewardFacts(r, m, cur) {
+  const b = r.bonus, g = r.grant; if (!b && !g) return '';
+  return `<h3>${t('Bonus and incentives')}</h3>${b ? bonusHow(b, r.currency) : ''}${g ? `<dl>${fact('Grant', g.value ? `${m(g.value)} ${cur}${g.units === null ? '' : ` · ${fmt(g.units)} ${t('Units')}`}` : '–')}${fact('Guideline', `${ltr(`${g.guide[0]}–${g.guide[2]}%`)} · ${t('Target')} ${pct(g.guide[1], 0)}`)}</dl>` : ''}`;
 }
 const STEPS = () => ({
   compa: t('Basic {salary} ÷ range midpoint {mid} = compa-ratio {r}'), guide: t('Rating {perf} in band {band}: guideline {min}% to {max}%, target {target}%'), fitted: t('Target scaled to your budget ({factor}×): {r}%'),
@@ -132,6 +146,7 @@ function stepsHtml(steps, r) {
   return all.length ? `<ol class="calc">${all.map((s) => `<li>${show(s)}</li>`).join('')}</ol>` : `<p class="sub">${t('Not eligible')}</p>`;
 }
 async function fillDetail(d, r) {
+  const a = $('[data-close]', d); if (a) a.onclick = () => d.close('');
   const id = sheet.manager.id, x = await api(`/worksheet/${id}/person/${r.id}`), act = { HIRE: t('Hired'), PROMOTION: t('Promotion'), CHANGE_SALARY: t('Salary change') };
   $('[data-steps]', d).outerHTML = stepsHtml(x.steps, r);
   $('[data-hist]', d).outerHTML = x.historyError ? `<p class="flag warn">${icon('warn')}${t('Salary history is not available right now.')}</p>` : tw(`<table><thead><tr><th>${t('From')}</th><th>${t('Reason')}</th><th class="n">${t('Basic')} (${esc(r.currency)})</th><th class="n">${t('Change')}</th></tr></thead><tbody>${x.history.map((h) => `<tr><td>${day(h.from)}</td><td>${act[h.action] || esc(h.action || '–')}</td><td class="n">${money(h.basic, h.currency)}</td><td class="n">${h.pct == null ? '–' : pct(h.pct)}</td></tr>`).join('')}</tbody></table>`, t('Salary history'));
@@ -153,14 +168,14 @@ export const ACTIONS = {
   'ws-submit': async () => {
     await queue; const id = sheet.manager.id, c = await api(`/worksheet/${id}/check`), b = sheet.budget, todo = sheet.rows.filter((r) => r.eligible && !planned(r)).length;
     const list = (a, cls) => `<ul class="issues">${a.slice(0, 8).map((x) => `<li class="flag ${cls}">${icon(cls === 'error' ? 'error' : 'warn')}<span><b>${esc(x.emp)}</b> ${esc(flagMsg(x))}</span></li>`).join('')}${a.length > 8 ? `<li>${ltr('+' + (a.length - 8))}</li>` : ''}</ul>`;
-    const body = `<dl>${fact('Allocated', `${fmt(b.directSpend)} ${t('of')} ${fmt(b.direct)} AED`)}${sheet.equity.n ? fact('Equity adjustments', `${fmt(sheet.equity.cost)} AED`) : ''}${fact('Not planned yet', fmt(todo))}</dl>${c.over ? `<p class="flag warn">${icon('warn')}${t('This worksheet is over budget.')}</p>` : ''}${c.blockers.length ? `<h3>${t('Fix before submitting')}</h3>${list(c.blockers, 'error')}` : ''}${c.warnings.length ? `<h3>${t('Worth a second look')}</h3>${list(c.warnings, 'warn')}` : ''}${!c.blockers.length && !c.warnings.length && !c.over ? `<p>${t('No issues found.')}</p>` : ''}`;
+    const body = `<dl>${fact('Allocated', `${fmt(b.directSpend)} ${t('of')} ${fmt(b.direct)} AED`)}${sheet.equity.n ? fact('Equity adjustments', `${fmt(sheet.equity.cost)} AED`) : ''}${rewardParts().map(({ l, x }) => `<div><dt>${l}</dt><dd>${fmt(x.spend)} ${t('of')} ${fmt(x.budget)} AED</dd></div>`).join('')}${fact('Not planned yet', fmt(todo))}</dl>${c.over ? `<p class="flag warn">${icon('warn')}${t('This worksheet is over budget.')}</p>` : ''}${c.blockers.length ? `<h3>${t('Fix before submitting')}</h3>${list(c.blockers, 'error')}` : ''}${c.warnings.length ? `<h3>${t('Worth a second look')}</h3>${list(c.warnings, 'warn')}` : ''}${!c.blockers.length && !c.warnings.length && !c.over ? `<p>${t('No issues found.')}</p>` : ''}`;
     if (!(await ask({ title: t('Review and submit'), body, ok: c.blockers.length ? null : t('Submit') }))) return;
     await api(`/worksheet/${id}/submit`, { method: 'POST' }); toast(t('Submitted')); return 'render';
   },
   'ws-csv': async () => {
     await queue;
-    const H = ['Employee ID', 'Name', 'Title', 'Grade', 'Rating', 'Currency', 'Basic', 'Compa-ratio', 'Guideline min %', 'Guideline max %', 'Merit %', 'Promotion grade', 'Promotion %', 'Lump sum', 'Equity %', 'New basic', 'Increase %', 'Note', 'Flags'];
-    const lines = rowsShown().map((r) => [r.id, r.name, r.title, r.grade, r.perf, r.currency, r.salary, r.compa, r.guideline.min, r.guideline.max, r.input.merit ?? '', r.input.promoTo ?? '', r.input.promoPct ?? '', r.input.lump ?? '', r.input.equity ?? '', r.result.newSalary, r.result.totalPct, r.input.note || '', r.flags.map((f) => f.msg).join('; ')].map(csv).join(','));
+    const H = ['Employee ID', 'Name', 'Title', 'Grade', 'Rating', 'Currency', 'Basic', 'Compa-ratio', 'Guideline min %', 'Guideline max %', 'Merit %', 'Promotion grade', 'Promotion %', 'Lump sum', 'Equity %', 'New basic', 'Increase %', 'Bonus score %', 'Bonus', 'Grant %', 'Grant value', 'Note', 'Flags'];
+    const lines = rowsShown().map((r) => [r.id, r.name, r.title, r.grade, r.perf, r.currency, r.salary, r.compa, r.guideline.min, r.guideline.max, r.input.merit ?? '', r.input.promoTo ?? '', r.input.promoPct ?? '', r.input.lump ?? '', r.input.equity ?? '', r.result.newSalary, r.result.totalPct, r.input.bonus ?? '', r.bonus?.amount ?? '', r.input.grant ?? '', r.grant?.value ?? '', r.input.note || '', r.flags.map((f) => f.msg).join('; ')].map(csv).join(','));
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + [H.map(csv).join(','), ...lines].join('\r\n')], { type: 'text/csv' })); a.download = `worksheet-${sheet.manager.id}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   },
 };
