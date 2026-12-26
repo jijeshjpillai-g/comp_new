@@ -30,7 +30,7 @@ test('the menu follows the review, and marks what cannot be used at each stage',
   assert.equal(why('mine', 'finalized'), 'Opens when letters are released'); assert.equal(why('mine', 'finalized', 'employee', true), ''); assert.equal(why('budget', 'approval', 'exec'), '', 'executives only read the budget'); assert.equal(why('budget', 'approval', 'manager'), 'Closed for this review'); assert.equal(why('overview', 'draft'), ''); assert.equal(why('worksheet', undefined), '');
   // a how-to is never possible at a stage when the menu says its screen is closed
   for (const [k, x] of Object.entries(TASKS)) for (const s of x.on || []) if (x.page && USABLE[x.page]) assert.equal(notYet(x.page, x.roles[0], { state: s, letters: true }), '', `${k} at ${s}`);
-  for (const w of [...Object.values(STEPS), 'Now', 'Opens in Planning', 'Opens when finalized', 'Opens when letters are released', 'Closed for this review']) assert.ok(w in AR, w);
+  for (const w of [...Object.values(STEPS), 'Now', 'Opens in Planning', 'Opens when finalized', 'Opens when letters are released', 'Closed for this review', 'You can look around until then.', 'You can still read it.']) assert.ok(w in AR, w);
 });
 test('every action in the app has a how-to, or a reason why not', () => {
   const routes = [...read('server/index.js').matchAll(/^on\('(POST|PUT|DELETE|PATCH)', '([^']+)'/gm)].map((m) => `${m[1]} ${m[2]}`), done = new Set([...Object.values(TASKS).flatMap((x) => x.api || []), ...Object.keys(NO_GUIDE)]);

@@ -1,5 +1,5 @@
 // CompFlow SPA – vanilla JS modules, hash-routed, English/Arabic (RTL). Persona is sent as X-User (demo auth).
-import { $, $$, app, api, t, esc, nm, icon, pref, report, initTooltips, watchTables } from './ui.js';
+import { $, $$, app, api, t, esc, nm, icon, pref, report, initTooltips, tip, watchTables } from './ui.js';
 import * as P from './pages.js';
 import * as W from './worksheet.js';
 import * as Team from './team.js';
@@ -47,16 +47,18 @@ async function boot() {
   $('#persona').innerHTML = app.users.map((u) => `<option value="${esc(u.id)}" ${u.id === id ? 'selected' : ''}>${nm(u)} · ${esc(u.title)}</option>`).join('');
   applyLang(); await render();
 }
-/** The menu follows the review: what each role can open, by step, with the current step and the screens that are not usable yet marked. */
+/** The menu follows the review: what each role can open, by step, with the current step named and a lock on screens that are not usable yet. The reason shows on hover or focus, and at the top of the screen. */
 const phone = matchMedia('(max-width:860px)'); let stage = {};
 function drawNav() {
   const [page] = route(), role = roleKey(), now = STEP_OF[stage.state], nav = $('#nav'), at = nav.scrollTop, back = nav.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
-  const link = ([k, l]) => { const why = notYet(k, role, stage); return `<a href="#/${k}" class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''}>${icon(k)}<span>${t(l)}${why ? `<small>${icon('lock')}<i>${t(why)}</i></small>` : ''}</span></a>`; };
-  const tabs = phone.matches ? TABS[role] : []; let n = 0;
-  const steps = Object.entries(MENU_STEPS[role]).map(([s, items]) => { const l = items.filter(([k]) => !tabs.includes(k)), no = s && s !== 'any' ? ++n : ''; return !l.length ? '' : !s ? l.map(link).join('') : `<div role="group" aria-labelledby="st-${s}"><p class="grp" id="st-${s}">${no ? `<b>${no}</b>` : ''}${t(STEPS[s])}${s === now ? `<em>${t('Now')}</em>` : ''}</p>${l.map(link).join('')}</div>`; }).join('');
+  const link = ([k, l]) => { const why = notYet(k, role, stage); return `<a href="#/${k}" class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''} ${why ? tip(t(why)) : ''}>${icon(k)}<span>${t(l)}</span>${why ? `<small>${icon('lock')}<i> ${t(why)}</i></small>` : ''}</a>`; };
+  const tabs = phone.matches ? TABS[role] : [];
+  const steps = Object.entries(MENU_STEPS[role]).map(([s, items]) => { const l = items.filter(([k]) => !tabs.includes(k)); return !l.length ? '' : !s ? l.map(link).join('') : `<div role="group" aria-labelledby="st-${s}"><p class="grp" id="st-${s}">${t(STEPS[s])}${s === now ? ` <em>${t('Now')}</em>` : ''}</p>${l.map(link).join('')}</div>`; }).join('');
   nav.innerHTML = tabs.length ? `${tabs.map((k) => link(menu().find(([x]) => x === k))).join('')}${steps ? `<button type="button" id="more" aria-expanded="false" aria-controls="rest" class="${tabs.includes(page) || !menu().some(([k]) => k === page) ? '' : 'on'}">${icon('more')}<span>${t('More')}</span></button><div id="rest">${steps}</div>` : ''}` : steps;
-  nav.scrollTop = at; if (back) $(`a[href="${back}"]`, nav)?.focus({ preventScroll: true }); if (!tabs.length) $('a.on', nav)?.scrollIntoView({ block: 'nearest' });
+  if ($('#tip')) $('#tip').style.display = 'none'; nav.scrollTop = at; if (back) $(`a[href="${back}"]`, nav)?.focus({ preventScroll: true }); if (!tabs.length) $('a.on', nav)?.scrollIntoView({ block: 'nearest' });
 }
+/** On a screen that is not usable yet: why, above its content. */
+function shutNote(view, page) { const why = notYet(page, roleKey(), stage); if (!why) return; const h = $('.page-h', view), html = `<p class="shut noprint">${icon('lock')}<span><b>${t(why)}.</b> ${t(why === 'Closed for this review' ? 'You can still read it.' : 'You can look around until then.')}</span></p>`; h ? h.insertAdjacentHTML('afterend', html) : view.insertAdjacentHTML('afterbegin', html); }
 /** The stage can change while someone works, so it is read again with every page. */
 async function readStage() { const who = app.me.id, c = await api('/cycle').catch(() => null); if (!c || app.me?.id !== who) return; const next = { state: c.state, letters: !!c.letters }, same = next.state === stage.state && next.letters === stage.letters; stage = next; if (!same) drawNav(); }
 async function render() {
@@ -66,7 +68,7 @@ async function render() {
   view.setAttribute('aria-busy', 'true');
   const known = readStage(); let html; try { html = await PAGES[page](arg); } catch (e) { html = `<div class="card"><h1>${t('Something went wrong')}</h1><p class="flag error">${esc(e.message)}</p></div>`; }
   await known; if (my !== seq) return;
-  view.innerHTML = html; $('.tabs a.on', view)?.scrollIntoView({ block: 'nearest', inline: 'center' }); view.dataset.page = route().join('/'); view.removeAttribute('aria-busy'); Chat.onPage(route().join('/'));
+  view.innerHTML = html; shutNote(view, page); $('.tabs a.on', view)?.scrollIntoView({ block: 'nearest', inline: 'center' }); view.dataset.page = route().join('/'); view.removeAttribute('aria-busy'); Chat.onPage(route().join('/'));
   document.title = `${$('h1', view)?.textContent || ''} – CompFlow`;
 }
 /** Phone menus: More (navigation) and the options button in the header. */

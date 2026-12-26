@@ -100,7 +100,7 @@ export function rangeBar(r) {
 }
 export function initTooltips() {
   const el = document.createElement('div'); el.id = 'tip'; el.setAttribute('aria-hidden', 'true'); document.body.append(el);
-  const show = (e) => { const x = e.target.closest?.('[data-tip]'); if (!x) { el.style.display = 'none'; return; } el.textContent = x.dataset.tip; el.style.display = 'block'; const b = x.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight; el.style.left = Math.max(8, Math.min(innerWidth - w - 8, b.left + b.width / 2 - w / 2)) + 'px'; el.style.top = (b.top - h - 8 > 0 ? b.top - h - 8 : b.bottom + 8) + 'px'; };
+  const show = (e) => { const x = e.target.closest?.('[data-tip]'); if (!x) { el.style.display = 'none'; return; } el.textContent = x.dataset.tip; el.style.display = 'block'; const b = x.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight; el.style.left = Math.max(8, Math.min(innerWidth - w - 8, b.left + b.width / 2 - w / 2)) + 'px'; el.style.top = (b.top - h - 8 > 0 ? b.top - h - 8 : b.bottom + 8) + 'px'; if (x.closest('#nav') && innerWidth > 860) { el.style.left = (document.dir === 'rtl' ? b.left - w - 14 : b.right + 14) + 'px'; el.style.top = b.top + (b.height - h) / 2 + 'px'; } };
   addEventListener('pointerover', show); addEventListener('focusin', show); addEventListener('scroll', () => (el.style.display = 'none'), true);
 }
 
