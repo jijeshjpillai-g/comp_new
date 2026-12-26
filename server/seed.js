@@ -11,6 +11,8 @@ export const COUNTRIES = {
   BH: { cur: 'BHD', pay: 0.9, nat: 0.30, name: 'Bahrain', ar: 'البحرين', cities: ['Manama', 'Riffa', 'Muharraq'] },
   OM: { cur: 'OMR', pay: 0.9, nat: 0.40, name: 'Oman', ar: 'عُمان', cities: ['Muscat', 'Salalah', 'Sohar'] },
 };
+/** Made-up Fusion salary basis ids, one per country. */
+export const SALARY_BASIS_ID = Object.fromEntries(Object.keys(COUNTRIES).map((c, i) => [c, 300000000900001 + i]));
 /** Illustrative nationalisation targets (share of headcount that are nationals) – configure per real policy. */
 export const NATIONALISATION_TARGET = { AE: 0.10, SA: 0.35, QA: 0.15, KW: 0.25, BH: 0.30, OM: 0.40 };
 // AED annual BASIC salary at range midpoint by grade
@@ -79,7 +81,7 @@ export function generate(seed = 42, total = REF) {
       perf: perfDraw(), potential: pick(['Low', 'Medium', 'Medium', 'High']),
       hireDate: hire.toISOString().slice(0, 10), lastIncreaseDate: liD.toISOString().slice(0, 10),
       marketP50: Math.round(mid * (0.96 + r() * 0.12)),
-      fusion: { personId: 300000000000000 + seq, personNumber: String(seq), assignmentId: 100000000000000 + seq, assignmentNumber: 'E' + seq, salaryBasisName: `${o.country} Annual Salary` },
+      fusion: { personId: 300000000000000 + seq, personNumber: String(seq), assignmentId: 100000000000000 + seq, assignmentNumber: 'E' + seq, salaryBasisId: SALARY_BASIS_ID[o.country], salaryBasisName: `${o.country} Annual Salary` },
       eligible: true,
     };
     if (tenure < 0.5) { e.eligible = false; e.ineligibleReason = 'Hired within last 6 months'; }

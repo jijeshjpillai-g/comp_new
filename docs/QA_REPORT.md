@@ -56,5 +56,5 @@ Compensation domain, GCC context, hierarchy/workflow, financial reconciliation, 
 - **Currency precision**: fixed after this run (Phase 0). Pay amounts round half up to 3 decimals for KWD/BHD/OMR and 2 otherwise; see `test/rounding.test.js`. Payroll has not yet confirmed the rule.
 - **Allowances**: merit applies to basic only. In "linked" mode costs include the allowance uplift, but the budget-fit scale factor and "guideline need" still use basic only.
 - **Concurrency**: one Node process; the dashboard recomputes per request (~250 ms), so many simultaneous executives would queue. No multi-user load test was run.
-- **Durability**: edits are flushed within ~1 s (and on graceful shutdown); a hard kill can lose the last second. JSON-file persistence is a demo choice – use a database for production.
+- **Durability** (updated in Phase 2): data is in SQLite and every confirmed change is on disk, tested by force-killing the server right after edits. A power cut was not tested.
 - **Security**: automated tests and review only, not a penetration test. Authentication is the demo `X-User` header (spoofable, and the user picker is public); `AUTH_MODE=oidc` fails closed until a verifier is added. No TLS termination in the app.

@@ -27,6 +27,8 @@ const COLS = [
   { k: 'cash', label: 'Total cash', opt: 1, cls: 'n', live: 1, html: (r) => fmt(r.totalCashAfter) },
   { k: 'note', label: 'Note', opt: 1, input: 1, html: (r) => `<input class="note" aria-label="${t('Note')} – ${esc(r.name)}" data-k="note" maxlength="500" placeholder="${t('Add a reason')}" value="${esc(r.input.note || '')}" ${sheet.canEdit ? '' : 'disabled'}>` },
 ];
+/** What each field showed when it was last drawn. Sent with an edit, so the server can tell when someone else changed it in between. */
+const seen = new Map(), shown = (r, k) => String(r.input[k] ?? '');
 const cols = () => COLS.filter((c) => !hidden.has(c.k));
 
 function rowsShown() {
@@ -38,6 +40,7 @@ function rowsShown() {
 }
 const th = (k, label, cls, sortable) => `<th class="${cls || ''}" ${view.sort === k ? `aria-sort="${view.dir > 0 ? 'ascending' : 'descending'}"` : ''}>${sortable ? `<button class="sort" data-act="ws-sort" data-sort="${k}">${t(label)}${view.sort === k ? (view.dir > 0 ? ' ↑' : ' ↓') : ''}</button>` : t(label)}</th>`;
 function tableHtml() {
+  for (const r of sheet.rows) for (const c of COLS) if (c.input) seen.set(`${r.id}|${c.k}`, shown(r, c.k));
   const cs = cols(), rows = rowsShown(), inputs = cs.filter((c) => c.input).length;
   return `<table class="ws"><thead><tr>${th('name', 'Employee', 'stick', true)}${cs.map((c) => th(c.k, c.label, c.cls, !!c.sort)).join('')}</tr></thead><tbody>${rows.map((r) => {
     let merged = false;
@@ -71,21 +74,26 @@ export async function worksheetPage(arg) {
   <section class="card flush" id="ws-table">${tw(tableHtml(), t('Worksheet'), 'tall')}</section><p class="sub">${t('Basic only – allowances are fixed')}. ${t('Press Enter or the arrow keys to move between rows. Changes save automatically.')}</p>`;
 }
 const redraw = () => { const s = $('#ws-table .tw'); if (s) s.innerHTML = tableHtml(); };
-/** Refresh computed cells only – inputs are left alone so typing in the next row is never lost. */
+/** Refresh computed cells, and fields nobody is typing in, so other people's changes appear and typing is never lost. */
 function patch() {
   if (!$('#ws-stats')) return;
   $('#ws-stats').innerHTML = statsHtml(); $('#ws-sub').innerHTML = subHtml();
   const by = new Map(sheet.rows.map((r) => [r.id, r]));
+  $$('#ws-table tr[data-id] [data-k]').forEach((el) => { const r = by.get(el.closest('tr').dataset.id), id = `${r?.id}|${el.dataset.k}`; if (r && el !== document.activeElement && el.value === seen.get(id)) { el.value = shown(r, el.dataset.k); seen.set(id, el.value); } });
   $$('#ws-table tr[data-id]').forEach((tr) => { const r = by.get(tr.dataset.id); if (r) $$('[data-c]', tr).forEach((td) => (td.innerHTML = COLS.find((c) => c.k === td.dataset.c).html(r))); });
 }
 function save(el) {
   const emp = el.closest('tr').dataset.id, k = el.dataset.k, id = sheet.manager.id, raw = el.value;
   const value = k === 'note' ? raw : k === 'promoTo' ? raw || null : raw.trim() === '' ? 0 : raw;
+  const key = `${emp}|${k}`, settle = (s) => { sheet = s; const r = s.rows.find((x) => x.id === emp); if (el.value === raw) el.value = shown(r, k); seen.set(key, shown(r, k)); patch(); };
   queue = queue.then(async () => {
     try {
-      const s = await api(`/worksheet/${id}/${emp}`, { method: 'PUT', body: { [k]: value } });
-      el.removeAttribute('aria-invalid'); if (sheet.manager.id === id) { sheet = s; patch(); msg(''); }
-    } catch (e) { el.setAttribute('aria-invalid', 'true'); report(e); }
+      const s = await api(`/worksheet/${id}/${emp}`, { method: 'PUT', body: { [k]: value, was: { [k]: seen.get(key) ?? '' } } });
+      el.removeAttribute('aria-invalid'); if (sheet.manager.id === id) { settle(s); if (!$('#ws-table [aria-invalid=true]')) msg(''); }   // keep a message until its field is dealt with
+    } catch (e) {
+      if (e.details?.conflict) { const s = await api('/worksheet/' + id).catch(() => null); if (s && sheet.manager.id === id) settle(s); }
+      el.setAttribute('aria-invalid', 'true'); report(e);
+    }
   });
   return queue;
 }

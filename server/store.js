@@ -1,12 +1,17 @@
+// Application state: held in memory for speed, written to the database (db.js) as one transaction per request, before the reply is sent.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { generate, FX } from './seed.js';
+import { generate, FX, SALARY_BASIS_ID } from './seed.js';
+import { openDb, DataError } from './db.js';
+import { HttpError } from './errors.js';
 import { matrixError } from './validate.js';
 import { DEFAULT_MATRIX, buildTree, autoAllocate, fitFactor } from './engine.js';
 
 const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data');
-const FILE = process.env.COMPFLOW_DATA || path.join(DIR, 'state.json');
+const GIVEN = process.env.COMPFLOW_DATA || path.join(DIR, 'state.json');   // a .json name means: import it into the .db beside it
+const LEGACY = /\.json$/i.test(GIVEN) ? GIVEN : null;
+const FILE = process.env.COMPFLOW_DATA ? GIVEN.replace(/\.json$/i, '.db') : path.join(DIR, 'compflow.db');
 
 export const STATES = ['draft', 'planning', 'calibration', 'approval', 'finalized', 'published'];
 const DEFAULT_FX = { ...FX };   // local units per 1 base-currency unit (AED base)
@@ -25,7 +30,10 @@ export function freshCycle() {
   };
 }
 
-let state;
+/** Data problems need a person: say what is wrong and stop, instead of starting with something else. */
+const stop = (e) => { if (!(e instanceof DataError)) throw e; console.error(e.message); process.exit(1); };
+let state, db;
+let saved;   // what the database holds, to find what changed and to undo a change that was not kept
 /** Stamp each employee with its currency and FX rate (local units per 1 base unit). */
 export function stampFx(s = state) { for (const e of s.emps) { e.currency ||= s.cycle.currency; e.fx = s.cycle.fx?.[e.currency] ?? 1; } }
 
@@ -36,31 +44,130 @@ function build() {
   for (const e of emps) { e.currency ||= cycle.currency; e.fx = cycle.fx[e.currency] ?? 1; }
   const payroll = emps.filter((e) => e.eligible).reduce((s, e) => s + e.salary / e.fx, 0);
   const total = Math.round((payroll * (cycle.meritPoolPct + cycle.promoPoolPct)) / 100);
-  return { cycle, emps, inputs: {}, budgets: autoAllocate(emps, tree, total, cycle), nodes: {}, audit: [], fusionLog: [], seq: 1 };
+  return { cycle, emps, inputs: {}, budgets: autoAllocate(emps, tree, total, cycle), nodes: {}, audit: [], fusionLog: [], lines: new Map(), seq: 1 };
 }
 
-let _version = 0;   // bumped on every save(); calculation caches key off it
-export const version = () => _version;
-
+/* ---------------- reading ---------------- */
+const AUDIT_KEPT = 2000;   // in memory; the database keeps every entry
+const byKey = (rows, val) => Object.fromEntries(rows.map(({ id, ...r }) => [id, val ? val(r) : r]));
+function read() {
+  const c = db.all('cycles')[0]; if (!c) return null;
+  const { settings, ...own } = c, a = db.recentAudit(AUDIT_KEPT);
+  return {
+    cycle: { ...settings, ...own }, emps: db.all('employees', 'sort_order').map(({ order, ...e }) => e), inputs: byKey(db.all('pay_inputs')), budgets: byKey(db.all('budgets'), (r) => r.amount), nodes: byKey(db.all('review_nodes')),
+    audit: a.rows, seq: a.top + 1, fusionLog: db.all('fusion_loads', 'load_id DESC'), lines: new Map(db.all('fusion_lines').map((l) => [l.key, l])),
+  };
+}
+/** First start after the move from the old JSON file: copy it in and leave the file itself alone. */
+function legacy() {
+  if (!LEGACY || !fs.existsSync(LEGACY)) return null;
+  let s; try { s = JSON.parse(fs.readFileSync(LEGACY, 'utf8')); if (!Array.isArray(s.emps) || !s.emps.length || !s.cycle?.id) throw new Error('not CompFlow data'); }
+  catch (e) { return stop(new DataError(`${LEGACY} holds your earlier data but cannot be read (${e.message}). Nothing was changed. Restore a backup copy, or move it to another folder to start again with sample data.`)); }
+  for (const e of s.emps) if (e.fusion) e.fusion.salaryBasisId ??= SALARY_BASIS_ID[e.country];
+  s.inputs ||= {}; s.budgets ||= {}; s.nodes ||= {}; s.audit ||= []; s.cycle.fx ||= { ...DEFAULT_FX };
+  s.seq = Math.max(s.seq || 1, 1 + s.audit.reduce((m, a) => Math.max(m, a.id), 0));
+  s.fusionLog = (s.fusionLog || []).map((l, i, all) => ({ id: all.length - i, at: l.at, by: l.by, mode: l.mode, status: 'completed', sent: l.sent, accepted: l.sent - l.failed - l.needsHdl, failed: l.failed, needsHdl: l.needsHdl }));
+  s.lines = new Map(); console.log(`Copied your data from ${LEGACY} into ${FILE}. The old file is unchanged.`); return s;
+}
 export function load() {
   if (state) return state;
-  try { state = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { state = build(); save(); }
-  state.cycle.fx ||= { ...DEFAULT_FX };
-  stampFx(state);
-  if (matrixError(state.cycle?.matrix)) { console.warn('Persisted matrix invalid – restoring default:', matrixError(state.cycle?.matrix)); state.cycle.matrix = structuredClone(DEFAULT_MATRIX); save(); }
+  const found = read(); state = found || legacy() || build(); stampFx(state);
+  if (found) saved = snapshot(state); else replaceAll(state);
+  if (matrixError(state.cycle.matrix)) { console.warn('Saved matrix invalid - restoring default:', matrixError(state.cycle.matrix)); state.cycle.matrix = structuredClone(DEFAULT_MATRIX); save(); }
   return state;
 }
-let dirty = false, timer = null;
-function flush() { if (!dirty) return; dirty = false; try { fs.mkdirSync(path.dirname(FILE), { recursive: true }); fs.writeFileSync(FILE, JSON.stringify(state)); } catch (e) { console.error('persist failed', e.message); } }
-/** Bump the version immediately (caches key off it); coalesce disk writes – stringifying 26k employees per edit would not scale. */
-export function save() { _version++; dirty = true; if (!timer) { timer = setTimeout(() => { timer = null; flush(); }, 1000); timer.unref?.(); } }
-export const flushNow = flush;
-process.on('exit', flush);
-for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { flush(); process.exit(0); });
-export function reset() { state = build(); save(); return state; }
+
+/* ---------------- writing ---------------- */
+let _version = 0;   // bumped on every change; calculation caches key off it
+export const version = () => _version;
+const nodeJson = (n) => (n.status === 'not_started' ? undefined : JSON.stringify(n));   // reading a node can create an empty one; it is not data
+const snapshot = (s) => ({ emps: s.emps, budgets: new Map(Object.entries(s.budgets)), nodes: new Map(Object.entries(s.nodes).map(([k, n]) => [k, nodeJson(n)]).filter(([, j]) => j)), cycle: JSON.stringify(s.cycle), seq: s.seq });
+const cycleRow = ({ id, name, state: st, effectiveDate, ...settings }) => ({ id, name, state: st, effectiveDate, settings });
+const touched = new Map();   // employee id -> pay entry before this request. With 22,000 entries, comparing them all on every save is too slow.
+/** The only way to change a pay entry; leave `val` out to remove it. Entries are replaced, never edited in place. */
+export function putInput(id, val) { if (!touched.has(id)) touched.set(id, state.inputs[id]); if (val === undefined) delete state.inputs[id]; else state.inputs[id] = val; }
+function changes() {
+  const out = [];
+  for (const [id, was] of touched) { const val = state.inputs[id]; if (val !== was) out.push(val ? { table: 'pay_inputs', id, row: { id, ...val } } : { table: 'pay_inputs', id }); }
+  const diff = (table, now, was, row) => {   // `was` is a Map, and removals are only looked for when the counts disagree
+    let kept = 0;
+    for (const id of Object.keys(now)) { const v = now[id]; if (v === undefined) continue; const w = was.get(id); if (w !== undefined) kept++; if (v !== w) out.push({ table, id, row: row(id), val: v }); }
+    if (kept < was.size) for (const id of was.keys()) if (now[id] === undefined) out.push({ table, id });
+  };
+  diff('budgets', state.budgets, saved.budgets, (id) => ({ id, amount: state.budgets[id] }));
+  const nodes = {}; for (const id in state.nodes) nodes[id] = nodeJson(state.nodes[id]);
+  diff('review_nodes', nodes, saved.nodes, (id) => ({ id, ...state.nodes[id] }));
+  return out;
+}
+const MEM = { budgets: 'budgets', review_nodes: 'nodes' };
+const putEmployees = (h, emps) => { h.clear('employees'); emps.forEach((e, order) => h.insert('employees', { ...e, order })); };
+/** Everything not on disk yet, or null. */
+function pending() {
+  const list = changes(), cycle = JSON.stringify(state.cycle), fresh = state.audit.filter((a) => a.id >= saved.seq).reverse(), emps = state.emps !== saved.emps;
+  return list.length || cycle !== saved.cycle || fresh.length || emps ? { list, cycle, fresh, emps } : null;
+}
+function commit() {
+  const todo = pending(); if (!todo) { touched.clear(); return; } const { list, cycle, fresh, emps } = todo;
+  db.write((h) => {
+    if (emps) putEmployees(h, state.emps);
+    for (const c of list) c.row ? h.put(c.table, c.row) : h.remove(c.table, c.id);
+    if (cycle !== saved.cycle) h.put('cycles', cycleRow(state.cycle));
+    for (const a of fresh) h.insert('audit_log', a);
+  });
+  for (const c of list) { const m = saved[MEM[c.table]]; if (!m) continue; if (c.row) m.set(c.id, c.val); else m.delete(c.id); }
+  Object.assign(saved, { cycle, seq: state.seq, emps: state.emps }); touched.clear();
+}
+/** Put memory back to what the database holds. */
+function revert() {
+  if (!pending()) return touched.clear();   // a refused request usually changed nothing: keep the calculation caches
+  for (const [id, was] of touched) if (was === undefined) delete state.inputs[id]; else state.inputs[id] = was; touched.clear();
+  state.budgets = Object.fromEntries(saved.budgets); state.nodes = Object.fromEntries([...saved.nodes].map(([k, j]) => [k, JSON.parse(j)]));
+  const fx = JSON.stringify(state.cycle.fx), emps = state.emps; state.cycle = JSON.parse(saved.cycle); state.emps = saved.emps; state.audit = state.audit.filter((a) => a.id < saved.seq); state.seq = saved.seq; if (emps !== saved.emps || fx !== JSON.stringify(state.cycle.fx)) stampFx(); _version++;
+}
+const notSaved = (e) => { console.error('Saving failed:', e.message); return new HttpError(503, 'Your change could not be saved, so it was undone. Try again, and tell your administrator if this continues.'); };
+function commitOrUndo() { try { commit(); } catch (e) { revert(); throw notSaved(e); } }
+
+let inTx = false;
+/** Mark the current change as complete. Inside tx() it is written once, at the end; otherwise straight away. */
+export function save() { _version++; if (!inTx) commitOrUndo(); }
+/** Run one request's changes as a unit: all are on disk when this returns, or none happened. `fn` must not be async. */
+export function tx(fn) {
+  load(); inTx = true; let out;
+  try { out = fn(); if (typeof out?.then === 'function') throw new Error('store.tx() needs a synchronous function'); } catch (e) { revert(); throw e; } finally { inTx = false; }
+  commitOrUndo(); return out;
+}
+function replaceAll(s) {
+  db.write((h) => {
+    for (const t of ['pay_inputs', 'budgets', 'review_nodes', 'cycles', 'fusion_loads', 'fusion_lines']) h.clear(t);
+    putEmployees(h, s.emps); h.insert('cycles', cycleRow(s.cycle));
+    for (const [id, i] of Object.entries(s.inputs)) h.insert('pay_inputs', { id, ...i });
+    for (const [id, amount] of Object.entries(s.budgets)) h.insert('budgets', { id, amount });
+    for (const [id, n] of Object.entries(s.nodes)) if (nodeJson(n)) h.insert('review_nodes', { id, ...n });
+    for (const l of s.fusionLog) h.insert('fusion_loads', l);
+    const from = saved?.seq ?? 0; for (const a of s.audit.filter((x) => x.id >= from).reverse()) h.insert('audit_log', a);
+  });
+  saved = snapshot(s); touched.clear(); _version++;
+}
+/** Start again with sample data. The audit trail is kept, and records the reset. */
+export function reset(user) {
+  const old = load(), next = build(); next.seq = old.seq; next.audit = [...old.audit];
+  const entry = { id: next.seq++, at: new Date().toISOString(), by: user?.name || 'system', byId: user?.id, action: 'RESET', detail: { employees: next.emps.length } }; next.audit.unshift(entry);
+  try { replaceAll(next); } catch (e) { throw notSaved(e); }
+  state = next; return state;
+}
 export function replaceEmployees(emps) { state.emps = emps; stampFx(); save(); }
 export function audit(user, action, detail) {
   state.audit.unshift({ id: state.seq++, at: new Date().toISOString(), by: user?.name || 'system', byId: user?.id, action, detail });
-  if (state.audit.length > 2000) state.audit.length = 2000;
+  if (state.audit.length > AUDIT_KEPT) state.audit.length = AUDIT_KEPT;
 }
+/** Record how far a Fusion load has got. Written at once, so a crash part-way never hides what was already sent. */
+export function saveLoad(loadRec, lines = []) {
+  try { db.write((h) => { h.put('fusion_loads', loadRec); for (const l of lines) h.put('fusion_lines', l); }); } catch (e) { throw notSaved(e); }
+  for (const l of lines) state.lines.set(l.key, l);
+  const i = state.fusionLog.findIndex((x) => x.id === loadRec.id); if (i < 0) state.fusionLog.unshift({ ...loadRec }); else state.fusionLog[i] = { ...loadRec };
+}
+export const close = () => db?.close();
+process.on('exit', close);
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => process.exit(0));
+db = await openDb(FILE).catch(stop);
 export { fitFactor };

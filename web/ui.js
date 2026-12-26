@@ -43,11 +43,12 @@ const ICONS = {
 export const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${ICONS[n] || ''}"/></svg>`;
 
 /* ---------------- small components ---------------- */
-const CHIP = { approved: 'ok', submitted: 'info', returned: 'err', in_progress: 'warn', published: 'ok', finalized: 'ok' };
+const CHIP = { approved: 'ok', submitted: 'info', returned: 'err', in_progress: 'warn', published: 'ok', finalized: 'ok', completed: 'ok', partial: 'warn', stopped: 'err', running: 'info' };
 export const chip = (s, cls) => `<span class="chip ${cls ?? CHIP[s] ?? ''}">${esc(t(String(s).replace('_', ' ')))}</span>`;
-export const meter = (v, max, label = '') => {
+/** `goal`: reaching the maximum is good (progress), so it never turns to a warning colour. */
+export const meter = (v, max, label = '', goal = false) => {
   const p = max ? (v / max) * 100 : 0;
-  return `<div class="meter ${p > 100.05 ? 'over' : p > 95 ? 'near' : ''}" role="img" aria-label="${esc(label)} ${fmt(v)} / ${fmt(max)}"><i style="width:${Math.max(0, Math.min(100, p)).toFixed(1)}%"></i></div>`;
+  return `<div class="meter ${goal ? '' : p > 100.05 ? 'over' : p > 95 ? 'near' : ''}" role="img" aria-label="${esc(label)} ${fmt(v)} / ${fmt(max)}"><i style="width:${Math.max(0, Math.min(100, p)).toFixed(1)}%"></i></div>`;
 };
 export const tw = (html, label, cls = '') => `<div class="tw ${cls}" tabindex="0" role="region" aria-label="${esc(label)}">${html}</div>`;
 export const card = (title, body, { sub = '', extra = '', cls = '' } = {}) => `<section class="card ${cls}">${title ? `<div class="card-h"><div><h2>${title}</h2>${sub ? `<p class="sub">${sub}</p>` : ''}</div>${extra}</div>` : ''}${body}</section>`;
@@ -90,7 +91,7 @@ export function initTooltips() {
 /* ---------------- feedback ---------------- */
 let toastT; export function toast(m) { const el = $('#toast'); el.textContent = m; el.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => (el.style.display = 'none'), 3500); }
 export function msg(text, err) { const m = $('#msg'); if (m) m.innerHTML = text ? `<span class="flag ${err ? 'error' : ''}">${err ? icon('error') : ''}${esc(text)}</span>` : ''; else if (text) toast(text); }
-export const report = (e) => { const d = (e.details || []).slice(0, 3).map((x) => `${x.emp}: ${x.msg}`).join('; '); msg(e.message + (d ? ' — ' + d : ''), true); };
+export const report = (e) => { const d = (Array.isArray(e.details) ? e.details : []).slice(0, 3).map((x) => `${x.emp}: ${x.msg}`).join('; '); msg(e.message + (d ? ' — ' + d : ''), true); };
 /** Modal. Resolves null when cancelled, otherwise true or the text typed (when `field` is set). `body` is trusted HTML: escape inputs first. */
 export function ask({ title, body = '', ok, cancel = t('Cancel'), field, min = 0, danger, drawer }) {
   return new Promise((res) => {

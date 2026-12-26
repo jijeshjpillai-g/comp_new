@@ -28,7 +28,7 @@ function markTheme() {
 function applyLang() {
   document.documentElement.lang = app.lang; document.documentElement.dir = app.lang === 'ar' ? 'rtl' : 'ltr';
   $$('[data-i]').forEach((el) => (el.textContent = t(el.dataset.i)));
-  $('#lang').value = app.lang; $('#persona').setAttribute('aria-label', t('Switch persona')); $('#nav').setAttribute('aria-label', t('Main')); $('#theme').setAttribute('aria-label', t('Theme')); markTheme();
+  $('#lang').value = app.lang; $('#lang').setAttribute('aria-label', t('Language')); $('#persona').setAttribute('aria-label', t('Switch persona')); $('#nav').setAttribute('aria-label', t('Main')); $('#theme').setAttribute('aria-label', t('Theme')); markTheme();
 }
 async function boot() {
   app.users = await api('/users');

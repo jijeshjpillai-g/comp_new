@@ -33,7 +33,8 @@ function rateOk(key, mult = 1) {
   return recent.length <= RATE * mult;
 }
 const routes = [];
-const on = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn });
+/** `slow` handlers wait for Fusion. They save as they go; everything else that changes data is one transaction. */
+const on = (method, pattern, fn, slow = false) => routes.push({ slow, method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn });
 
 on('GET', '/api/users', () => svc.users());
 on('GET', '/api/me', (c) => c.u);
@@ -43,11 +44,11 @@ on('POST', '/api/worksheet/:id/apply-guidelines', (c) => svc.applyGuidelines(c.p
 on('POST', '/api/worksheet/:id/clear', (c) => svc.clearInputs(c.p.id, c.u));
 on('GET', '/api/worksheet/:id/check', (c) => svc.checkSheet(c.p.id, c.u));
 on('POST', '/api/worksheet/:id/submit', (c) => svc.submit(c.p.id, c.u));
-on('POST', '/api/nodes/:id/approve', (c) => svc.approve(c.p.id, c.u));
+on('POST', '/api/nodes/:id/approve', (c) => svc.approve(c.p.id, c.u, c.body));
 on('POST', '/api/nodes/:id/return', (c) => svc.sendBack(c.p.id, c.body.comment, c.u));
 on('POST', '/api/nodes/:id/reopen-subtree', (c) => svc.reopenSubtree(c.p.id, c.body.comment, c.u));
 on('GET', '/api/budget/:id', (c) => svc.budgetView(c.p.id, c.u));
-on('PUT', '/api/budget/:id', (c) => svc.setBudget(c.p.id, c.body.children || {}, c.u));
+on('PUT', '/api/budget/:id', (c) => svc.setBudget(c.p.id, c.body.children || {}, c.u, c.body.was));
 on('POST', '/api/pool', (c) => svc.setPool(c.body, c.u));
 on('GET', '/api/tree/:id', (c) => svc.orgTree(c.p.id, c.u, 3));
 on('GET', '/api/dashboard/:id', (c) => svc.dashboard(c.p.id, c.u));
@@ -61,10 +62,10 @@ on('GET', '/api/progress', (c) => svc.progress(c.u, c.q));
 on('GET', '/api/approvals', (c) => svc.approvals(c.u));
 on('GET', '/api/audit', (c) => svc.auditLog(c.u));
 on('GET', '/api/fusion', (c) => svc.fusionStatus(c.u));
-on('POST', '/api/fusion/pull', (c) => svc.pull(c.u));
-on('POST', '/api/fusion/push', (c) => svc.publish(c.u));
+on('POST', '/api/fusion/pull', (c) => svc.pull(c.u), true);
+on('POST', '/api/fusion/push', (c) => svc.publish(c.u, c.body), true);
 on('GET', '/api/fusion/hdl', (c) => ({ raw: svc.hdl(c.u, c.q.file || 'Salary.dat', c.q.legislation) }));
-on('POST', '/api/reset', (c) => { if (c.u.role !== 'hr') throw new HttpError(403, 'HR only'); store.reset(); return { ok: true }; });
+on('POST', '/api/reset', (c) => svc.resetAll(c.u), true);
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
@@ -82,7 +83,8 @@ const server = http.createServer(async (req, res) => {
         const raw = Buffer.concat(chunks).toString(); body = raw ? JSON.parse(raw) : {};
         if (body === null || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Body must be a JSON object');
       }
-      const out = await r.fn({ u: url.pathname === '/api/users' && process.env.AUTH_MODE !== 'oidc' ? null : authUser(req), p: url.pathname.match(r.re).groups || {}, q: Object.fromEntries(url.searchParams), body });
+      const u = url.pathname === '/api/users' && process.env.AUTH_MODE !== 'oidc' ? null : authUser(req), run = () => r.fn({ u, p: url.pathname.match(r.re).groups || {}, q: Object.fromEntries(url.searchParams), body });
+      const out = r.slow ? await run() : req.method === 'GET' ? run() : store.tx(run);
       if (url.pathname === '/api/fusion/hdl') return send(200, out.raw, 'text/plain');
       return send(200, out);
     } catch (e) {

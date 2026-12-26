@@ -3,6 +3,7 @@ import * as E from './engine.js';
 import * as fusion from './fusion.js';
 import { GRADE_MID, NATIONALISATION_TARGET, COUNTRIES } from './seed.js';
 import { HttpError } from './errors.js';
+import { mappingCount } from './fusion-map.js';
 import * as V from './validate.js';
 
 const S = () => store.load();
@@ -23,6 +24,10 @@ export { HttpError };
 const fail = (c, m) => { throw new HttpError(c, m); };
 /** 404 for ids that are not in the org – otherwise unknown ids crash (500) or pollute state. */
 const known = (id) => T().byId.get(id) || fail(404, 'Unknown organization or employee');
+/** `was` is what the person saw when they made the change. If it no longer matches, someone else got there first and their work must not be overwritten. */
+const same = (now, was) => (now ?? '') === was || (typeof now === 'object' || typeof was === 'object' ? JSON.stringify(now ?? '') === JSON.stringify(was) : String(now ?? '') === String(was ?? ''));
+const asMap = (o, name) => (o === undefined ? {} : o && typeof o === 'object' && !Array.isArray(o) ? o : fail(400, `${name} must be an object`));
+const conflict = (m, details) => { throw new HttpError(409, m, { conflict: true, ...details }); };
 
 /* ---------------- identity & access ---------------- */
 export const BOARD_ID = 'BOARD';
@@ -142,13 +147,14 @@ function reopenForEdit(mgrId, u, what) {
   store.audit(u, 'CALIBRATION_EDIT', { mgrId, from: prev, what });
 }
 
-export function setInput(mgrId, empId, patch, u) {
+const FIELD = { merit: 'Merit %', promoTo: 'Promotion grade', promoPct: 'Promotion %', lump: 'Lump sum', note: 'Note' };
+export function setInput(mgrId, empId, { was, ...patch }, u) {
   const s = S(), t = T();
   if (!t.reports(mgrId).includes(empId)) fail(404, 'Employee does not report to this manager');
   const sh = sheetFor(mgrId, u); if (!sh.canEdit) fail(409, sh.locked ? 'Worksheet is locked (cycle state or submitted)' : 'You cannot edit this worksheet');
   if (empId === u.id) fail(403, 'Conflict of interest: you cannot set your own pay');
   const e = t.byId.get(empId); if (!e.eligible) fail(400, `Not eligible: ${e.ineligibleReason}`);
-  const cur = { ...(s.inputs[empId] || {}) };
+  const old = s.inputs[empId] || {}, cur = { ...old };
   const LIM = { merit: [0, 100], promoPct: [0, 50], lump: [0, 10_000_000] };
   for (const k of ['merit', 'promoPct', 'lump']) if (k in patch) cur[k] = V.num(patch[k], { min: LIM[k][0], max: LIM[k][1], name: k });
   if ('promoTo' in patch) {
@@ -161,8 +167,13 @@ export function setInput(mgrId, empId, patch, u) {
     }
   }
   if ('note' in patch) { if (typeof patch.note !== 'string') fail(400, 'note must be text'); cur.note = patch.note.slice(0, 500); }
+  const stale = Object.keys(asMap(was, 'was')).filter((k) => Object.hasOwn(FIELD, k) && k in patch && !same(old[k], was[k]) && !same(old[k], cur[k] ?? ''));
+  if (stale.length) {
+    const k = stale[0], who = s.audit.find((a) => a.action === 'EDIT' && a.detail.empId === empId && k in a.detail.patch)?.by;
+    conflict(`${who || 'Someone else'} changed ${FIELD[k]} for ${e.name} to ${old[k] || 'blank'} after you opened this page. Your change was not saved. Enter it again if you want to replace theirs.`, { field: k, current: old[k] ?? '' });
+  }
   reopenForEdit(mgrId, u, { emp: e.name, before: s.inputs[empId] || null, after: cur });
-  s.inputs[empId] = cur;
+  store.putInput(empId, cur);
   nodeRec(mgrId); if (s.nodes[mgrId].status === 'returned') s.nodes[mgrId].status = 'in_progress';
   store.audit(u, 'EDIT', { emp: e.name, empId, patch });
   store.save();
@@ -176,7 +187,7 @@ export function applyGuidelines(mgrId, { overwrite = false } = {}, u) {
     if (!r.eligible || r.id === u.id || (s.inputs[r.id]?.merit !== undefined && !overwrite)) continue;
     // budget-scaled target, capped at the guideline max; the minimum is a warning guardrail, not forced (forcing it can overshoot the budget)
     const merit = Math.max(0, Math.min(r.guideline.max, Math.round(r.guideline.target * 10) / 10));
-    s.inputs[r.id] = { ...(s.inputs[r.id] || {}), merit }; n++;
+    store.putInput(r.id, { ...(s.inputs[r.id] || {}), merit }); n++;
   }
   store.audit(u, 'APPLY_GUIDELINES', { mgrId, count: n, overwrite }); store.save();
   return sheetFor(mgrId, u);
@@ -185,7 +196,7 @@ export function applyGuidelines(mgrId, { overwrite = false } = {}, u) {
 export function clearInputs(mgrId, u) {
   const sh = sheetFor(mgrId, u); if (!sh.canEdit) fail(409, 'Worksheet is locked');
   reopenForEdit(mgrId, u, { action: 'clear' });
-  for (const r of sh.rows) if (r.id !== u.id) delete S().inputs[r.id];
+  for (const r of sh.rows) if (r.id !== u.id) store.putInput(r.id);
   store.audit(u, 'CLEAR', { mgrId }); store.save(); return sheetFor(mgrId, u);
 }
 
@@ -221,11 +232,12 @@ function approverError(mgrId, u, { returning = false } = {}) {
   if (t.chain(mgrId).includes(u.id) || u.role === 'hr' || (returning && u.role === 'board')) return null;
   return 'You are not an approver for this organization';
 }
-export function approve(mgrId, u) {
+export function approve(mgrId, u, { submittedAt } = {}) {
   known(mgrId);
   const t = T(); const n = nodeRec(mgrId);
   const err = approverError(mgrId, u); if (err) fail(403, err);
   if (n.status !== 'submitted') fail(409, 'Node is not submitted');
+  if (submittedAt !== undefined && submittedAt !== n.submittedAt) conflict('This worksheet was changed and submitted again after you opened this page. Review the new figures before approving.');
   const pend = t.childMgrs(mgrId).filter((c) => statusOf(c) !== 'approved');
   if (pend.length) fail(409, `Waiting on approval of: ${pend.map((c) => t.byId.get(c).name).join(', ')}`);
   n.status = 'approved'; n.approvedBy = u.name; n.approvedAt = new Date().toISOString();
@@ -272,7 +284,7 @@ export function budgetView(mgrId, u) {
   const org = s.budgets[mgrId] || 0, passed = kids.reduce((a, k) => a + k.budget, 0);
   return { id: mgrId, name: t.byId.get(mgrId).name, nameAr: t.byId.get(mgrId).nameAr, org, passed: E.round2(passed), direct: E.round2(org - passed), directPayroll: Math.round(t.reports(mgrId).map((x) => t.byId.get(x)).filter((e) => e.eligible && !t.isMgr(e.id)).reduce((a, e) => a + E.salB(e), 0)), children: kids, editable: ['draft', 'planning', 'calibration'].includes(s.cycle.state) };
 }
-export function setBudget(mgrId, children, u) {
+export function setBudget(mgrId, children, u, was) {
   known(mgrId);
   const s = S(), t = T();
   if (!(u.id === mgrId || t.chain(mgrId).includes(u.id) || u.role === 'hr')) fail(403, 'Cannot reallocate this budget');
@@ -281,6 +293,7 @@ export function setBudget(mgrId, children, u) {
   if (!children || typeof children !== 'object' || Array.isArray(children)) fail(400, 'children must be an object of {managerId: amount}');
   for (const id of Object.keys(children)) if (!valid.has(id)) fail(400, `${id} is not a direct sub-manager`);
   const merged = Object.fromEntries([...valid].map((c) => [c, children[c] !== undefined ? V.num(children[c], { min: 0, max: 1e10, name: `budget for ${c}` }) : s.budgets[c] || 0]));
+  for (const [c, v] of Object.entries(asMap(was, 'was'))) if (valid.has(c) && c in children && !(Math.abs((s.budgets[c] || 0) - Number(v)) < 0.005)) conflict(`Someone else changed ${t.byId.get(c).name}'s budget to ${Math.round(s.budgets[c] || 0).toLocaleString('en-US')} after you opened this page. Nothing was saved. Review it and save again.`, { id: c });
   const err = E.validatePassDown(s.budgets, t, mgrId, merged); if (err) fail(422, err);
   for (const [c, v] of Object.entries(merged)) {
     const floor = t.childMgrs(c).reduce((a, g) => a + (s.budgets[g] || 0), 0);
@@ -290,8 +303,8 @@ export function setBudget(mgrId, children, u) {
   store.audit(u, 'BUDGET_ALLOC', { mgrId, children: merged }); store.save();
   return budgetView(mgrId, u);
 }
-export function setPool(p, u) {
-  need(u, 'hr'); const s = S(), t = T();
+export function setPool({ was, ...p }, u) {
+  need(u, 'hr'); const s = S(), t = T(); unchanged(was, p);
   if (!['draft', 'planning', 'calibration'].includes(s.cycle.state)) fail(409, 'Budgets are locked in this cycle state');
   const staged = {};
   for (const k of ['meritPoolPct', 'promoPoolPct', 'holdbackPct']) if (k in p) staged[k] = V.num(p[k], { min: 0, max: 50, name: k });
@@ -302,8 +315,15 @@ export function setPool(p, u) {
   s.budgets = E.autoAllocate(s.emps, t, total, s.cycle);
   store.audit(u, 'POOL_SET', { ...p, total }); store.save(); return { total };
 }
-export function updateCycle(p, u) {
-  need(u, 'hr'); const c = S().cycle;
+/** Settings someone else changed since the page was opened. Exchange rates are compared one by one. */
+function unchanged(was, p) {
+  const c = S().cycle; asMap(was, 'was');
+  for (const k of Object.keys(was || {})) { if (!(k in p) || !Object.hasOwn(c, k)) continue;
+    if (k === 'fx' ? Object.entries(asMap(was.fx, 'was.fx')).some(([cur, v]) => !same(c.fx[cur], v)) : !same(c[k], was[k])) conflict('Someone else changed these settings after you opened this page. Nothing was saved. Reload the page to see the current settings.', { field: k }); }
+}
+export function updateCycle({ was, ...p }, u) {
+  need(u, 'hr'); const c = S().cycle; unchanged(was, p);
+  if (loadStarted()) fail(409, LOADED);
   const KNOWN = ['name', 'effectiveDate', 'maxMeritPct', 'minMonthsSinceIncrease', 'budgetEnforcement', 'guidelineEnforcement', 'matrix', 'rootApprovers', 'requiredSignoffs', 'fx', 'allowanceLinked'];
   const unknown = Object.keys(p || {}).filter((k) => !KNOWN.includes(k));
   if (unknown.length) fail(400, `Unknown setting(s): ${unknown.join(', ')}`);
@@ -334,6 +354,8 @@ export function transition(to, u, opts = {}) {
   const i = store.STATES.indexOf(from), j = store.STATES.indexOf(to);
   if (typeof to !== 'string' || j < 0) fail(400, 'Unknown state');
   if (from === 'published') fail(409, 'Cycle already published to Fusion');
+  if (loadStarted()) fail(409, LOADED);
+  if (to === 'published') fail(409, 'Publish from the Fusion page to finish the cycle');
   if (j > i + 1 || j < i - 1) fail(409, `Cannot move ${from} → ${to}`);
   if (to === 'finalized') {
     if (statusOf(t.root) !== 'approved') fail(422, 'Every organization, including the top node, must be approved first');
@@ -477,38 +499,83 @@ export const auditLog = (u) => { need(u, 'hr', 'exec', 'board'); return S().audi
 export function results() {
   return S().emps.filter((e) => e.eligible && e.managerId).map((e) => ({ id: e.id, ...row(e).r })).filter((r) => r.cost > 0);
 }
+/** Once Fusion has accepted anything, going back would leave its records and ours disagreeing about someone's pay. */
+let publishing = false;
+const LOADED = 'Some changes are already in Fusion, so the cycle can no longer change. Finish the load from the Fusion page.';
+const loadStarted = () => { if (publishing) return true; for (const l of S().lines.values()) if (['accepted', 'sending', 'needs_hdl'].includes(l.status)) return true; return false; };
+const planned = () => fusion.buildChanges(S().emps, results(), S().cycle);
+export function resetAll(u) { need(u, 'hr'); if (publishing) fail(409, 'Changes are being sent to Fusion. Try again when that has finished.'); fusion.forget(); store.reset(u); return { ok: true }; }
+
 export function fusionStatus(u) {
   need(u, 'hr');
-  const s = S(); const changes = fusion.buildChanges(s.emps, results(), s.cycle);
-  const by = (t) => changes.filter((c) => c.type === t);
+  const s = S(), changes = planned(), n = { SALARY: 0, ASSIGNMENT: 0, LUMP_SUM: 0 }, load = { accepted: 0, rejected: 0, needs_hdl: 0, sending: 0, waiting: 0 }, rejected = [];
+  for (const c of changes) {
+    n[c.type]++; const l = s.lines.get(fusion.lineKey(c)); load[l?.status || 'waiting']++;
+    if (l?.status === 'rejected' && rejected.length < 200) rejected.push({ employeeId: c.employeeId, name: c.name, type: c.type, error: l.error, attempts: l.attempts });
+  }
+  if (s.cycle.state === 'published') load.waiting = 0;   // published before line-by-line results were kept
   return {
-    mode: fusion.mode(), changes: changes.length, counts: { salary: by('SALARY').length, assignment: by('ASSIGNMENT').length, lumpSum: by('LUMP_SUM').length },
-    totalRecurring: E.round2(by('SALARY').reduce((a, c) => a + (c.newSalary - c.oldSalary), 0)), totalLump: E.round2(by('LUMP_SUM').reduce((a, c) => a + c.amount, 0)),
+    mode: fusion.mode(), state: s.cycle.state, publishing, changes: changes.length, counts: { salary: n.SALARY, assignment: n.ASSIGNMENT, lumpSum: n.LUMP_SUM }, totals: fusion.totals(changes), baseCurrency: s.cycle.currency,
+    load, started: s.lines.size > 0, rejected, simulations: fusion.mode() === 'live' ? [] : fusion.SIMULATIONS, mapping: mappingCount(),
     files: Object.entries(fusion.buildHdlFiles(changes)).map(([name, text]) => ({ name, rows: text.split('\n').length - 2 })),
     log: s.fusionLog.slice(0, 20), published: s.cycle.state === 'published',
   };
 }
 export function hdl(u, file = 'Salary.dat', legislation) {
-  need(u, 'hr'); const s = S();
+  need(u, 'hr');
   if (legislation && !COUNTRIES[legislation]) fail(400, 'Unknown legislation code');
-  const files = fusion.buildHdlFiles(fusion.buildChanges(s.emps, results(), s.cycle), legislation);
+  const files = fusion.buildHdlFiles(planned(), legislation);
   if (!Object.hasOwn(files, file)) { if (['Salary.dat', 'Assignment.dat', 'ElementEntry.dat', 'SalaryComponent.dat'].includes(file)) return ''; fail(404, 'Unknown HDL file'); }
   return files[file];
 }
-export async function publish(u) {
+const BATCH = 500;
+/**
+ * Send every change Fusion has not accepted yet. Each batch is recorded as "sending" before it goes out and with its result afterwards,
+ * so after a crash we know which lines to check first instead of paying someone twice.
+ */
+export async function publish(u, { simulate } = {}) {
   need(u, 'hr'); const s = S();
+  if (simulate !== undefined) { if (fusion.mode() === 'live') fail(400, 'simulate is only available with the Fusion mock'); V.oneOf(simulate, fusion.SIMULATIONS, 'simulate'); }
+  if (publishing) fail(409, 'Changes are already being sent to Fusion');
   if (s.cycle.state !== 'finalized') fail(409, 'Cycle must be finalized before publishing to Fusion');
-  const changes = fusion.buildChanges(s.emps, results(), s.cycle);
-  const res = await fusion.pushChanges(changes);
-  const failed = res.filter((r) => r.status === 'ERROR'), skipped = res.filter((r) => r.status === 'SKIPPED_USE_HDL');
-  s.fusionLog.unshift({ at: new Date().toISOString(), by: u.name, mode: fusion.mode(), sent: res.length, failed: failed.length, needsHdl: skipped.length, sample: res.slice(0, 3) });
-  if (!failed.length) s.cycle.state = 'published';
-  store.audit(u, 'FUSION_PUSH', { sent: res.length, failed: failed.length, needsHdl: skipped.length, mode: fusion.mode() }); store.save();
-  return { sent: res.length, failed: failed.length, needsHdl: skipped.length, mode: fusion.mode(), sample: res.slice(0, 3), errors: failed.slice(0, 5) };
+  publishing = true;
+  try {
+    const all = planned(), statusNow = (key) => s.lines.get(key)?.status, todo = all.filter((c) => !['accepted', 'needs_hdl'].includes(statusNow(fusion.lineKey(c))));
+    const load = { id: 1 + Math.max(0, ...s.fusionLog.map((l) => l.id)), at: new Date().toISOString(), by: u.name, mode: fusion.mode(), status: 'running', sent: 0, accepted: 0, failed: 0, needsHdl: 0 };
+    fusion.prepare({ emps: s.emps, simulate, lines: todo.length }); store.saveLoad(load);
+    let stopped = null; const errors = [];
+    for (let i = 0; i < todo.length && !stopped; i += BATCH) {
+      const batch = todo.slice(i, i + BATCH).map((c) => { const key = fusion.lineKey(c), old = s.lines.get(key); return { c, old, unanswered: old?.status === 'sending', line: { key, employeeId: c.employeeId, type: c.type, status: 'sending', payload: fusion.payloadOf(c), attempts: old?.attempts || 0, sentAt: new Date().toISOString() } }; });
+      store.saveLoad(load, batch.map((b) => b.line));
+      const done = [], here = new Map();
+      for (const b of batch) {
+        const promo = `${b.c.employeeId}|ASSIGNMENT`, held = b.c.type === 'SALARY' && b.c.actionCode === 'PROMOTION' && (here.get(promo) ?? statusNow(promo)) === 'rejected';
+        let r;
+        if (stopped) r = { status: b.unanswered ? 'sending' : 'waiting', error: b.old?.error };
+        else if (held) r = { status: 'rejected', error: 'Not sent, because the promotion for this person was rejected.' };
+        else { r = await fusion.sendLine(b.c.type, b.line.payload, b.unanswered); b.line.attempts++; if (r.stop) stopped = r.error; if (r.status !== 'needs_hdl') load.sent++; }
+        here.set(b.line.key, r.status);
+        if (r.status === 'accepted') load.accepted++; else if (r.status === 'needs_hdl') load.needsHdl++; else if (r.status === 'rejected') { load.failed++; if (errors.length < 5) errors.push({ employeeId: b.c.employeeId, name: b.c.name, type: b.c.type, error: r.error }); }
+        done.push({ ...b.line, status: r.status, error: r.error, ref: r.ref });
+      }
+      store.saveLoad(load, done); await new Promise(setImmediate);   // let other people's requests through between batches
+    }
+    const left = all.filter((c) => !['accepted', 'needs_hdl', 'rejected'].includes(statusNow(fusion.lineKey(c)))).length, rejected = all.filter((c) => statusNow(fusion.lineKey(c)) === 'rejected').length;
+    load.status = stopped ? 'stopped' : rejected ? 'partial' : 'completed'; store.saveLoad(load);
+    if (!left && !rejected) s.cycle.state = 'published';
+    const sum = { sent: load.sent, accepted: load.accepted, failed: load.failed, waiting: left, needsHdl: load.needsHdl, mode: load.mode };
+    store.audit(u, 'FUSION_PUSH', { ...sum, status: load.status, simulate }); store.save();
+    return { ...sum, status: load.status, stopped, published: s.cycle.state === 'published', errors };
+  } finally { publishing = false; }
 }
+/** Mock: read every worker and salary back through the real mapping and compare with what is loaded. Live: replace the workforce. */
 export async function pull(u) {
-  need(u, 'hr');
-  if (fusion.mode() !== 'live') { store.audit(u, 'FUSION_PULL', { mode: 'mock', count: S().emps.length }); store.save(); return { mode: 'mock', employees: S().emps.length, note: 'Mock mode: synthetic workforce already loaded. Set FUSION_MODE=live to pull from Fusion.' }; }
-  const emps = await fusion.pullWorkers(); store.replaceEmployees(emps); store.audit(u, 'FUSION_PULL', { count: emps.length });
-  return { mode: 'live', employees: emps.length };
+  need(u, 'hr'); if (loadStarted()) fail(409, LOADED);
+  const live = fusion.mode() === 'live', s = S(); if (!live) fusion.prepare({ emps: s.emps, lines: 0 });
+  const got = await fusion.pullWorkers();
+  if (live) { if (loadStarted()) fail(409, LOADED); store.replaceEmployees(got); store.audit(u, 'FUSION_PULL', { mode: 'live', count: got.length }); store.save(); return { mode: 'live', employees: got.length }; }
+  const by = new Map(got.map((e) => [e.fusion.personNumber, e])), person = (id) => (id ? T().byId.get(id).fusion.personNumber : null);
+  const differ = s.emps.filter((e) => { const g = by.get(e.fusion.personNumber); return !g || ['name', 'title', 'grade', 'country', 'gender', 'salary', 'currency', 'hireDate', 'lastIncreaseDate'].some((k) => g[k] !== e[k]) || g.housing !== (e.housing || 0) || g.transport !== (e.transport || 0) || g.managerId !== person(e.managerId); });
+  store.audit(u, 'FUSION_PULL', { mode: 'mock', count: got.length, differences: differ.length }); store.save();
+  return { mode: 'mock', employees: got.length, differences: differ.length, note: 'Read from the Fusion mock and compared. Nothing was replaced.' };
 }

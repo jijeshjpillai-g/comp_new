@@ -31,7 +31,7 @@ CompFlow, a compensation-planning bolt-on for Oracle Fusion HCM, loaded with a *
 | 10 | **Browser/mobile UI automation** (Playwright) | Responsive store-manager use | Working | `npm run qa` |
 | 11 | **Oracle Fusion HCM integration** (HDL syntax, REST resources, legislation-specific salary bases, effective-dated changes, error handling) | Wrong HDL silently corrupts salary history | Expert | HDL structure tests; **unverified against a real tenant** |
 | 12 | **Data & test-data engineering** (deterministic seed, exact headcount, distribution realism) | Reproducible, representative 26k dataset | Strong | `server/seed.js`, headcount invariants |
-| 13 | **Resilience / state** (persistence, restart, concurrent edits, large JSON) | Single JSON store at scale | Working | persistence/restart tests |
+| 13 | **Resilience / state** (persistence, restart, concurrent edits, forced stops) | Single database file at scale | Working | persistence/restart tests |
 | 14 | **Exploratory testing & risk analysis** | Finds what scripted tests miss | Strong | session notes in the report |
 
 Roles: a *compensation SME* (skills 1–2, 11), a *QA automation engineer* (3–6, 10, 12–13), a *security tester* (7), an *accessibility/localisation specialist* (8–9). One person can cover several; skills 1, 2 and 11 are the hardest to cover without domain expertise.
@@ -64,4 +64,4 @@ npm run bench   # latency / memory / size at 26k
 ```
 
 ## 6. Risks to watch
-Single-file persistence at 26k; synchronous JSON writes; O(n²) hot spots; rate-limit evasion by rotating identity; demo authentication; FX/rounding on 3-decimal currencies; unverified Fusion mappings.
+Single-file database at 26k, one server at a time; O(n²) hot spots; rate-limit evasion by rotating identity; demo authentication; FX/rounding on 3-decimal currencies; unverified Fusion mappings.

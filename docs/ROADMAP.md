@@ -1,6 +1,6 @@
 # CompFlow roadmap: closing the gap to best-in-class
 
-Written 2026-12-26. Phases 0 and 1 are built, apart from the Arabic review. Phases 2–7 are proposed.
+Written 2026-12-26. Phases 0, 1 and 2 are built, apart from the Arabic review. Phases 3–7 are proposed.
 
 **Agreed 2026-12-26**
 - Phases 0–6 are a proof of concept on synthetic data, with Oracle Fusion mocked.
@@ -61,20 +61,19 @@ Size is relative: S, M, L. Each phase ends with the gate in section 4.
 - ✅ Pay amounts round half up to the currency's decimals: 3 for KWD, BHD and OMR, 2 otherwise. The Fusion export adds up exactly to the approved cost. Payroll still needs to confirm the rule.
 - ✅ The restart test waits for the save the app promises, about 1 second after an edit.
 - ⬜ A native Arabic speaker reviews all Arabic text.
-- Still open until Phase 2: a server that is force-killed on Windows loses edits from about the last second, and one killed while it is writing could damage the data file.
 
 ### Phase 1: Interface upgrade (done)
 Theme based on landmarkgroup.com (`docs/DESIGN.md`), sidebar layout, light and dark modes, rebuilt worksheet, charts with table views, approval queue, HR settings, and scenario comparison. Arabic and mobile are covered throughout.
 
-### Phase 2: Proof-of-concept foundation (M)
-Everything later is built on this, so it comes before new features.
-- Replace `data/state.json` with SQLite, a database held in one file. Node includes it, so there is nothing to install, but it needs Node 22.13 or later (the project allows 20 today) and Node still labels it experimental.
-- Put all data access behind one storage layer, with standard SQL and numbered migrations, so the move to Oracle Database replaces one part and not the whole app
-- Save each edit in a transaction, and make the audit log append-only
-- Extend the Fusion mock: realistic worker, salary and element data, plus rejected and partly failed loads
-- Record every assumed Fusion field in one mapping file, marked unverified, to check in Phase 7
-- Fix two Fusion gaps found in Phase 0: the REST call sends basic pay where the file load sends basic plus allowances, and the "total recurring" figure adds different currencies together
-- *Done when* two people can edit at once without losing work, a forced restart loses nothing that was confirmed as saved, and the 26,000-employee limits still hold.
+### Phase 2: Proof-of-concept foundation (done)
+- ✅ SQLite replaces `data/state.json`, behind one storage file (`server/db.js`) with numbered migrations. It needs Node 22.13 or later, and Node still labels it experimental.
+- ✅ Each change is saved in a transaction before the app confirms it. The audit log can only be added to.
+- ✅ Two people can edit at once. If both change the same value, the second person is told and nothing is overwritten.
+- ✅ The Fusion mock serves worker and salary records, checks what it receives, and can reject lines or stop part-way. A retry sends only what was not accepted.
+- ✅ `server/fusion-map.js` lists every assumed Fusion field, all marked unverified. Names found in Oracle's public documentation are marked as such.
+- ✅ The REST call and the file load now send the same salary (basic plus allowances), and totals are kept per currency.
+- Found on the way: Oracle's documentation lists `DateTo` and `MultipleComponents` as required when creating a salary, and does not accept `ActionCode`. The earlier request would probably have failed; it now follows the documentation.
+- Still open for Phase 7: how promotions and lump sums are loaded live, and the component codes.
 
 ### Phase 3: Manager and approver productivity (M)
 Bulk approve, delegation, reminders, salary history, currency switch, calculation trail, comment threads and attachments, saved models, spreadsheet upload, and policy messages in Arabic.
