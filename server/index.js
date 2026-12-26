@@ -7,7 +7,7 @@ import { HttpError } from './errors.js';
 import * as store from './store.js';
 
 const WEB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.txt': 'text/plain' };
 store.load();
 
 // Demo auth: X-User header carries an employee id. Production: validate an OIDC token from Oracle IAM / IDCS
@@ -58,6 +58,7 @@ on('POST', '/api/cycle/transition', (c) => svc.transition(c.body.to, c.u, { reop
 on('POST', '/api/cycle/signoff', (c) => svc.signOff(c.u));
 on('GET', '/api/exceptions', (c) => svc.exceptions(c.u));
 on('GET', '/api/progress', (c) => svc.progress(c.u, c.q));
+on('GET', '/api/approvals', (c) => svc.approvals(c.u));
 on('GET', '/api/audit', (c) => svc.auditLog(c.u));
 on('GET', '/api/fusion', (c) => svc.fusionStatus(c.u));
 on('POST', '/api/fusion/pull', (c) => svc.pull(c.u));
@@ -96,4 +97,9 @@ const server = http.createServer(async (req, res) => {
 });
 server.requestTimeout = 30_000; server.headersTimeout = 15_000; server.keepAliveTimeout = 5_000;
 const PORT = process.env.PORT || 3000;
+server.on('error', (e) => {
+  if (e.code !== 'EADDRINUSE') throw e;
+  console.error(`Port ${PORT} is already in use - CompFlow may already be running at http://localhost:${PORT}. Stop it, or set PORT to a different port.`);
+  process.exit(1);
+});
 server.listen(PORT, () => console.log(`CompFlow running on http://localhost:${PORT}  (Fusion mode: ${process.env.FUSION_MODE || 'mock'})`));

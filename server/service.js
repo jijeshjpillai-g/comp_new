@@ -457,6 +457,20 @@ export function progress(u, q = {}) {
   return nodesWithReports().map((id) => { const e = t.byId.get(id); return { id, name: e.name, nameAr: e.nameAr, title: e.title, status: statusOf(id), headcount: t.reports(id).length, budget: E.directBudget(S().budgets, t, id), spend: directSpend(id), submittedAt: S().nodes[id]?.submittedAt, level: e.grade }; })
     .filter((p) => p.level >= minLevel && (!q.status || p.status === q.status)).sort((a, b) => b.level - a.level || a.name.localeCompare(b.name)).slice(0, limit);
 }
+/** Worksheets this user can act on, with the context needed to decide without opening each one. */
+export function approvals(u, limit = 200) {
+  const t = T(), out = [];
+  for (const id of nodesWithReports()) {
+    if (statusOf(id) !== 'submitted') continue;
+    const canApprove = !approverError(id, u), canReturn = !approverError(id, u, { returning: true });
+    if (!canApprove && !canReturn) continue;
+    const e = t.byId.get(id), n = S().nodes[id] || {};
+    out.push({ id, name: e.name, nameAr: e.nameAr, title: e.title, level: e.grade, headcount: t.reports(id).length, budget: E.directBudget(S().budgets, t, id), spend: directSpend(id), flags: t.reports(id).reduce((a, r) => a + row(t.byId.get(r)).flags.length, 0),
+      waitingOn: t.childMgrs(id).filter((c) => statusOf(c) !== 'approved').length, submittedAt: n.submittedAt, submittedBy: n.submittedBy, canApprove, canReturn });
+  }
+  out.sort((a, b) => Number(b.canApprove) - Number(a.canApprove) || a.waitingOn - b.waitingOn || a.level - b.level || a.name.localeCompare(b.name));
+  return { total: out.length, items: out.slice(0, limit) };
+}
 export const auditLog = (u) => { need(u, 'hr', 'exec', 'board'); return S().audit.slice(0, 200); };
 
 /* ---------------- Fusion ---------------- */

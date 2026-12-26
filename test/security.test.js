@@ -9,7 +9,7 @@ test.before(async () => { s = await startServer(3413); I = await ids(s.call); hr
 test.after(() => s.stop());
 const raw = (path, headers = {}) => new Promise((res, rej) => { const r = http.request({ host: '127.0.0.1', port: 3413, path, method: 'GET', headers }, (x) => { let b = ''; x.on('data', (d) => (b += d)); x.on('end', () => res({ status: x.statusCode, body: b, headers: x.headers })); }); r.on('error', rej); r.end(); });
 
-const ROUTES = [['GET', '/me'], ['GET', '/worksheet/E1001'], ['PUT', '/worksheet/E1001/E1002'], ['POST', '/worksheet/E1001/submit'], ['POST', '/nodes/E1001/approve'], ['GET', '/budget/E1001'], ['PUT', '/budget/E1001'], ['POST', '/pool'], ['GET', '/tree/E1001'], ['GET', '/dashboard/E1001'], ['GET', '/scenario'], ['PUT', '/cycle'], ['POST', '/cycle/transition'], ['POST', '/cycle/signoff'], ['GET', '/exceptions'], ['GET', '/progress'], ['GET', '/audit'], ['GET', '/fusion'], ['POST', '/fusion/push'], ['GET', '/fusion/hdl'], ['POST', '/reset']];
+const ROUTES = [['GET', '/me'], ['GET', '/worksheet/E1001'], ['PUT', '/worksheet/E1001/E1002'], ['POST', '/worksheet/E1001/submit'], ['POST', '/nodes/E1001/approve'], ['GET', '/budget/E1001'], ['PUT', '/budget/E1001'], ['POST', '/pool'], ['GET', '/tree/E1001'], ['GET', '/dashboard/E1001'], ['GET', '/scenario'], ['PUT', '/cycle'], ['POST', '/cycle/transition'], ['POST', '/cycle/signoff'], ['GET', '/exceptions'], ['GET', '/progress'], ['GET', '/approvals'], ['GET', '/audit'], ['GET', '/fusion'], ['POST', '/fusion/push'], ['GET', '/fusion/hdl'], ['POST', '/reset']];
 
 test('every API route (except the demo user picker) rejects unauthenticated requests', async () => {
   for (const [m, p] of ROUTES) assert.equal((await s.call('', m, p, m === 'GET' ? undefined : {})).status, 401, `${m} ${p}`);

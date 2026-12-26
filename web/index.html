@@ -4,18 +4,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CompFlow – Workforce Compensation for Oracle Fusion HCM</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5bc4'/%3E%3Cpath d='M8 21l5-6 4 3 7-9' stroke='white' stroke-width='3' fill='none'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23034ea2'/%3E%3Cpath d='M8 21l5-6 4 3 7-9' stroke='%23daa900' stroke-width='3' fill='none'/%3E%3C/svg%3E">
+<script src="theme.js"></script>
+<link rel="preload" href="fonts/raleway.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <a class="skip" href="#main" data-i="Skip to content">Skip to content</a>
-<header class="top" role="banner">
-  <div class="brand">CompFlow <small data-i="for Oracle Fusion HCM">for Oracle Fusion HCM</small></div>
-  <nav id="nav"></nav>
+<header class="top">
+  <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8"/><path d="M8 21l5-6 4 3 7-9"/></svg><span>CompFlow <small data-i="for Oracle Fusion HCM">for Oracle Fusion HCM</small></span></div>
   <label class="who"><span data-i="Signed in as">Signed in as</span> <select id="persona"></select></label>
   <label class="who"><span data-i="Language">Language</span> <select id="lang"><option value="en">English</option><option value="ar">العربية</option></select></label>
+  <div id="theme" class="seg" role="group" aria-label="Theme"><button type="button" data-theme-set="light" aria-pressed="false"></button><button type="button" data-theme-set="dark" aria-pressed="false"></button></div>
 </header>
-<main id="main" tabindex="-1"><div id="view" aria-live="polite">Loading…</div></main>
+<nav id="nav" aria-label="Main"></nav>
+<main id="main" tabindex="-1"><div id="view">Loading…</div></main>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="app.js" type="module"></script>
 </body>

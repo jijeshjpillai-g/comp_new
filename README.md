@@ -2,14 +2,14 @@
 
 Plan the merit/promotion budget, cascade it through the management hierarchy, let managers allocate increases with guardrails, approve bottom-up with a Board sign-off, and publish to Oracle Fusion.
 
-Zero runtime dependencies (Node ≥ 20). Run: `npm start` → http://localhost:3000
+Zero runtime dependencies (Node ≥ 20). Run: `npm start` (or `npm run dev` to restart on server changes) → http://localhost:3000. Feature comparison and plan: `docs/ROADMAP.md`. Theme and design principles: `docs/DESIGN.md`
 
 **Default dataset:** 26,000 synthetic employees modelled on a multi-brand GCC retail group – UAE organised by brand division (Max, Splash, Lifestyle, Babyshop, Home Centre, Shoemart, Emax, Hospitality & Leisure, Styli/E-commerce) plus group functions; KSA, Qatar, Kuwait, Bahrain and Oman organised by country MD. AED base currency; local pay in AED/SAR/QAR/KWD/BHD/OMR; basic + housing + transport; nationalisation tracking; English and Arabic (RTL) UI. Set `COMPFLOW_EMPLOYEES=3000` for a smaller org. Not real company data.
 
 ## Experience by role
 | Role | What they get |
 |---|---|
-| **Manager** | Worksheet with matrix guidelines (merit × performance × compa-ratio), live budget meter, promotion/lump sum, policy flags, justification notes, submit; re-split budget to sub-managers |
+| **Manager** | Worksheet with matrix guidelines (merit × performance × compa-ratio), live budget bar, filters, column chooser, position in range, employee details, CSV export, promotion/lump sum, policy flags, notes, review before submit; re-split budget to sub-managers |
 | **HR** | Cockpit: cycle state machine, pool %, matrix & FX config, exceptions, org progress, Fusion HDL/REST publish, audit trail |
 | **Executive** | Dashboard: budget vs projected, pay-for-performance, compa-ratio shift, equity gap, scenario planner, sign-off |
 | **Board** | Approves the top (CEO) worksheet, co-signs the cycle |
@@ -23,7 +23,7 @@ Zero runtime dependencies (Node ≥ 20). Run: `npm start` → http://localhost:3
 - Fusion adapter: `FUSION_MODE=mock` (default) or `live`; HDL `Assignment.dat`, `Salary.dat`, `ElementEntry.dat`; REST `POST /salaries`
 
 ## Scripts
-`npm test` (54 tests: engine, domain invariants, regression, security, performance, full cycle) · `npm run qa` (browser QA: personas × routes × en/ar × desktop/mobile, axe, XSS) · `npm run bench` (26k). QA plan and skills: `docs/QA_PLAN.md`; results: `docs/QA_REPORT.md`.
+`npm test` (56 tests: engine, domain invariants, regression, security, performance, full cycle) · `npm run qa` (browser QA: personas × routes × en/ar × desktop/mobile, axe, XSS) · `npm run bench` (26k). QA plan and skills: `docs/QA_PLAN.md`; results: `docs/QA_REPORT.md`.
 
 ## Caveats (read before production)
 - **Fusion field names/HDL attributes are unverified against a real tenant** – validate with your pod's REST describe and HDL templates.
