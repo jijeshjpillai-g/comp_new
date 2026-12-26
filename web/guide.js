@@ -3,14 +3,33 @@
 // Words in [square brackets] are labels on the screen: they are translated and shown in bold, and the test checks that the label exists.
 const M = 'manager', H = 'hr', X = 'exec', B = 'board', E = 'employee', TEAM = [M, H, X, B], EDIT = ['planning', 'calibration'];
 
-/** The menu for each role. On a phone the first four are always visible; the rest are under More. */
-export const MENU = {
-  manager: [['overview', 'Overview'], ['worksheet', 'Worksheet'], ['approvals', 'Approvals'], ['budget', 'Budget'], ['unusual', 'Unusual entries'], ['calibration', 'Calibration'], ['scenario', 'Scenarios'], ['offcycle', 'Off-cycle changes'], ['letters', 'Letters'], ['mine', 'My rewards']],
-  exec: [['overview', 'Overview'], ['approvals', 'Approvals'], ['budget', 'Budget'], ['unusual', 'Unusual entries'], ['equity', 'Pay equity'], ['calibration', 'Calibration'], ['scenario', 'Scenarios'], ['rewards', 'Bonus and incentives'], ['offcycle', 'Off-cycle changes'], ['letters', 'Letters'], ['hr', 'Cycle & Governance'], ['mine', 'My rewards']],
-  hr: [['overview', 'Overview'], ['hr', 'HR Cockpit'], ['worksheet', 'Worksheet'], ['approvals', 'Approvals'], ['budget', 'Budget'], ['unusual', 'Unusual entries'], ['calibration', 'Calibration'], ['equity', 'Pay equity'], ['market', 'Market and ranges'], ['rewards', 'Bonus and incentives'], ['offcycle', 'Off-cycle changes'], ['scenario', 'Scenarios'], ['letters', 'Letters'], ['fusion', 'Fusion'], ['audit', 'Audit'], ['mine', 'My rewards']],
-  board: [['overview', 'Overview'], ['approvals', 'Approvals'], ['hr', 'Governance'], ['audit', 'Audit'], ['unusual', 'Unusual entries'], ['offcycle', 'Off-cycle changes']],
-  employee: [['mine', 'My rewards']],
+/**
+ * The menu for each role, in the order of the review. Headings: '' none, then set up, plan, review, finish and any time.
+ * tabs: the four that are always visible on a phone; the rest are under More.
+ */
+export const STEPS = { setup: 'Set up', plan: 'Plan pay', review: 'Review', finish: 'Finish', any: 'Any time' };
+export const STEP_OF = { draft: 'setup', planning: 'plan', calibration: 'review', approval: 'review', finalized: 'finish', published: 'finish' };
+const REVIEW = [['calibration', 'Calibration'], ['equity', 'Pay equity'], ['unusual', 'Unusual entries'], ['approvals', 'Approvals']], ANY = [['offcycle', 'Off-cycle changes'], ['mine', 'My rewards']], only = (l, ...keys) => l.filter(([k]) => keys.includes(k));
+export const MENU_STEPS = {
+  manager: { '': [['overview', 'Overview']], plan: [['worksheet', 'Worksheet'], ['budget', 'Budget'], ['scenario', 'Scenarios']], review: only(REVIEW, 'calibration', 'unusual', 'approvals'), finish: [['letters', 'Letters']], any: ANY },
+  exec: { '': [['overview', 'Overview']], setup: [['rewards', 'Bonus and incentives'], ['scenario', 'Scenarios']], plan: [['budget', 'Budget']], review: REVIEW, finish: [['hr', 'Cycle & Governance'], ['letters', 'Letters']], any: ANY },
+  hr: { '': [['overview', 'Overview']], setup: [['hr', 'HR Cockpit'], ['market', 'Market and ranges'], ['rewards', 'Bonus and incentives'], ['scenario', 'Scenarios']], plan: [['budget', 'Budget'], ['worksheet', 'Worksheet']], review: REVIEW, finish: [['letters', 'Letters'], ['fusion', 'Fusion'], ['audit', 'Audit']], any: ANY },
+  board: { '': [['overview', 'Overview']], review: only(REVIEW, 'unusual', 'approvals'), finish: [['hr', 'Governance'], ['audit', 'Audit']], any: only(ANY, 'offcycle') },
+  employee: { '': only(ANY, 'mine') },
 };
+export const TABS = { manager: ['overview', 'worksheet', 'approvals', 'budget'], exec: ['overview', 'approvals', 'budget', 'unusual'], hr: ['overview', 'hr', 'worksheet', 'approvals'], board: ['overview', 'approvals', 'hr', 'audit'], employee: ['mine'] };
+export const MENU = Object.fromEntries(Object.entries(MENU_STEPS).map(([r, m]) => [r, Object.values(m).flat()]));
+/** Stages when a screen can do its job. Not listed: always. roles: only these people see the mark, because the others only read the screen. */
+const STAGES = ['draft', 'planning', 'calibration', 'approval', 'finalized', 'published'];
+export const USABLE = {
+  worksheet: { on: EDIT }, calibration: { on: EDIT }, budget: { on: ['draft', 'planning', 'calibration'], roles: [M, H] }, unusual: { on: STAGES.slice(1) }, approvals: { on: ['planning', 'calibration', 'approval'] }, offcycle: { on: ['draft', 'planning', 'calibration'] },
+  market: { on: STAGES.slice(0, 4) }, rewards: { on: STAGES.slice(0, 4), roles: [H] }, letters: { on: STAGES.slice(4) }, fusion: { on: STAGES.slice(4) }, mine: { on: STAGES.slice(4), letters: true },
+};
+/** Why a screen cannot be used now, or '' when it can. `letters`: whether HR has released them. */
+export function notYet(key, role, { state, letters } = {}) {
+  const x = USABLE[key]; if (!x || !state || (x.roles && !x.roles.includes(role))) return ''; if (x.letters) return x.on.includes(state) && letters ? '' : 'Opens when letters are released'; if (x.on.includes(state)) return '';
+  return STAGES.indexOf(state) > STAGES.indexOf(x.on.at(-1)) ? 'Closed for this review' : x.on[0] === 'finalized' ? 'Opens when finalized' : 'Opens in Planning';
+}
 export const HR_TABS = [['cycle', 'Cycle', [H, X, B]], ['progress', 'Progress', [H, X]], ['exceptions', 'Exceptions', [H, X]], ['routes', 'Approval routes', [H]], ['eligibility', 'Eligibility', [H]], ['settings', 'Settings', [H]]];
 
 /** Questions about figures. The server finds the answer (server/assistant.js); this is the wording offered and who may ask. */

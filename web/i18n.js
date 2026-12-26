@@ -570,6 +570,7 @@ export const AR = {
   'Show {n} more': 'عرض {n} أخرى',
   'Ask about this page': 'اسأل عن هذه الصفحة',
   'Start again': 'ابدأ من جديد',
+  'Set up': 'الإعداد', 'Plan pay': 'تخطيط الرواتب', 'Review': 'المراجعة', 'Finish': 'الإنهاء', 'Any time': 'في أي وقت', 'Opens in Planning': 'يُفتح في مرحلة التخطيط', 'Opens when finalized': 'يُفتح بعد الاعتماد النهائي', 'Opens when letters are released': 'يُفتح عند إصدار الخطابات', 'Closed for this review': 'أُغلق لهذه المراجعة',
 };
 /** Policy messages by code; the values come from the server. */
 export const POLICY_AR = {

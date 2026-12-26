@@ -31,7 +31,7 @@ Zero runtime dependencies (Node ≥ 22.13). Run: `npm start` (or `npm run dev` t
 - Fusion adapter: `FUSION_MODE=mock` (default) or `live`; HDL `Assignment.dat`, `Salary.dat`, `SalaryComponent.dat`, `ElementEntry.dat`; REST `POST /salaries`. Rejected and interrupted loads can be practised with the mock, and a retry sends only what Fusion has not accepted
 
 ## Scripts
-`npm test` (130 tests: engine, teamwork, assistant and its coverage of every screen, approval routes and eligibility, calibration, equity and market, bonuses, grants, letters and off-cycle changes, domain invariants, storage and recovery, Fusion loads, regression, security, performance, full cycle) · `npm run qa` (browser QA, five parts side by side: a full plan-to-approval run, calibration, equity, market and phone layout, total rewards, and personas × routes × en/ar × desktop/mobile, axe, XSS) · `npm run bench` (26k). QA plan and skills: `docs/QA_PLAN.md`; results: `docs/QA_REPORT.md`.
+`npm test` (131 tests: engine, teamwork, assistant and its coverage of every screen, approval routes and eligibility, calibration, equity and market, bonuses, grants, letters and off-cycle changes, domain invariants, storage and recovery, Fusion loads, regression, security, performance, full cycle) · `npm run qa` (browser QA, five parts side by side: a full plan-to-approval run, calibration, equity, market and phone layout, total rewards, and personas × routes × en/ar × desktop/mobile, axe, XSS) · `npm run bench` (26k). QA plan and skills: `docs/QA_PLAN.md`; results: `docs/QA_REPORT.md`.
 
 ## Caveats (read before production)
 - **Fusion field names/HDL attributes are unverified against a real tenant** – validate with your pod's REST describe and HDL templates.

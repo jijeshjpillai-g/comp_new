@@ -10,7 +10,7 @@ You make sure the chat assistant knows every feature of CompFlow, for each role,
 
 **Update, in this order**
 1. `web/guide.js`
-   - `MENU` and `HR_TABS`: who sees the screen. These also build the real menu.
+   - `MENU_STEPS` and `HR_TABS`: who sees the screen and under which step of the review. These also build the real menu. `TABS` holds the four phone tabs per role; `USABLE` holds the stages in which a screen can be used, which gives the lock mark and its reason. Take those stages from the server checks.
    - `SCREENS`: its name, one sentence on what it is for, and what to offer there. Offer at least one item to every role that can open it.
    - `TASKS`: one entry for each thing a person can do, with roles, page, stages (`on`), matching words in English and Arabic (`re`), API routes and 1 to 4 short steps. Put button and field names in [square brackets], exactly as the screen spells them. Specific tasks come before general ones, because the first match wins.
    - `NO_GUIDE`: only for a route that has no button, with the true reason. Never use it to silence the test.

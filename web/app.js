@@ -7,7 +7,7 @@ import * as I from './insights.js';
 import * as R from './rewards.js';
 import * as A from './assist.js';
 import * as Chat from './chat.js';
-import { MENU } from './guide.js';
+import { MENU, MENU_STEPS, TABS, STEPS, STEP_OF, notYet } from './guide.js';
 
 const q = new URLSearchParams(location.search);
 if (q.get('as')) pref.set('user', q.get('as'));
@@ -16,7 +16,7 @@ if (q.get('as') || q.get('lang')) history.replaceState(null, '', location.pathna
 
 const PAGES = { ...P.PAGES, ...I.PAGES, ...R.PAGES, ...A.PAGES, worksheet: W.worksheetPage }, ACTIONS = { ...P.ACTIONS, ...W.ACTIONS, ...Team.ACTIONS, ...I.ACTIONS, ...R.ACTIONS, ...A.ACTIONS };
 /** Someone without a team has nothing to plan or approve; they only see their own statement. */
-const menu = () => MENU[app.me.role === 'manager' && !app.me.reports ? 'employee' : app.me.role], home = () => menu()[0][0];
+const roleKey = () => (app.me.role === 'manager' && !app.me.reports ? 'employee' : app.me.role), menu = () => MENU[roleKey()], home = () => menu()[0][0];
 /** Pages reachable by link but not in the menu (approvers open worksheets read-only; managers cannot). */
 const allowed = (page) => menu().some(([k]) => k === page) || page === 'letter' || (menu() !== MENU.employee && (page === 'worksheet' || (page === 'statement' && app.me.role !== 'board')));
 const route = () => (location.hash.slice(2) || home()).split('/');
@@ -47,21 +47,32 @@ async function boot() {
   $('#persona').innerHTML = app.users.map((u) => `<option value="${esc(u.id)}" ${u.id === id ? 'selected' : ''}>${nm(u)} · ${esc(u.title)}</option>`).join('');
   applyLang(); await render();
 }
+/** The menu follows the review: what each role can open, by step, with the current step and the screens that are not usable yet marked. */
+const phone = matchMedia('(max-width:860px)'); let stage = {};
+function drawNav() {
+  const [page] = route(), role = roleKey(), now = STEP_OF[stage.state], nav = $('#nav'), at = nav.scrollTop, back = nav.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
+  const link = ([k, l]) => { const why = notYet(k, role, stage); return `<a href="#/${k}" class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''}>${icon(k)}<span>${t(l)}${why ? `<small>${icon('lock')}<i>${t(why)}</i></small>` : ''}</span></a>`; };
+  const tabs = phone.matches ? TABS[role] : []; let n = 0;
+  const steps = Object.entries(MENU_STEPS[role]).map(([s, items]) => { const l = items.filter(([k]) => !tabs.includes(k)), no = s && s !== 'any' ? ++n : ''; return !l.length ? '' : !s ? l.map(link).join('') : `<div role="group" aria-labelledby="st-${s}"><p class="grp" id="st-${s}">${no ? `<b>${no}</b>` : ''}${t(STEPS[s])}${s === now ? `<em>${t('Now')}</em>` : ''}</p>${l.map(link).join('')}</div>`; }).join('');
+  nav.innerHTML = tabs.length ? `${tabs.map((k) => link(menu().find(([x]) => x === k))).join('')}${steps ? `<button type="button" id="more" aria-expanded="false" aria-controls="rest" class="${tabs.includes(page) || !menu().some(([k]) => k === page) ? '' : 'on'}">${icon('more')}<span>${t('More')}</span></button><div id="rest">${steps}</div>` : ''}` : steps;
+  nav.scrollTop = at; if (back) $(`a[href="${back}"]`, nav)?.focus({ preventScroll: true }); if (!tabs.length) $('a.on', nav)?.scrollIntoView({ block: 'nearest' });
+}
+/** The stage can change while someone works, so it is read again with every page. */
+async function readStage() { const who = app.me.id, c = await api('/cycle').catch(() => null); if (!c || app.me?.id !== who) return; const next = { state: c.state, letters: !!c.letters }, same = next.state === stage.state && next.letters === stage.letters; stage = next; if (!same) drawNav(); }
 async function render() {
   const [page, arg] = route(), my = ++seq, view = $('#view');
-  const all = menu(), link = ([k, l]) => `<a href="#/${k}" class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''}>${icon(k)}<span>${t(l)}</span></a>`, rest = all.length > 5 ? all.slice(4) : [];
-  closeMenus(); $('#nav').innerHTML = `${all.slice(0, rest.length ? 4 : 5).map(link).join('')}${rest.length ? `<button type="button" id="more" aria-expanded="false" aria-controls="rest" class="${rest.some(([k]) => k === page) ? 'on' : ''}">${icon('more')}<span>${t('More')}</span></button><div id="rest">${rest.map(link).join('')}</div>` : ''}`;
+  closeMenus(); drawNav();
   if (!PAGES[page] || !allowed(page)) { location.hash = '#/' + home(); return; }
   view.setAttribute('aria-busy', 'true');
-  let html; try { html = await PAGES[page](arg); } catch (e) { html = `<div class="card"><h1>${t('Something went wrong')}</h1><p class="flag error">${esc(e.message)}</p></div>`; }
-  if (my !== seq) return;
+  const known = readStage(); let html; try { html = await PAGES[page](arg); } catch (e) { html = `<div class="card"><h1>${t('Something went wrong')}</h1><p class="flag error">${esc(e.message)}</p></div>`; }
+  await known; if (my !== seq) return;
   view.innerHTML = html; $('.tabs a.on', view)?.scrollIntoView({ block: 'nearest', inline: 'center' }); view.dataset.page = route().join('/'); view.removeAttribute('aria-busy'); Chat.onPage(route().join('/'));
   document.title = `${$('h1', view)?.textContent || ''} – CompFlow`;
 }
 /** Phone menus: More (navigation) and the options button in the header. */
 const toggle = (btn, box, open = !box.classList.contains('open')) => { box.classList.toggle('open', open); btn?.setAttribute('aria-expanded', String(open)); };
 function closeMenus() { toggle($('#more'), $('#nav'), false); toggle($('#opts'), $('.top'), false); }
-app.render = render;
+app.render = render; phone.addEventListener('change', () => app.me && drawNav());
 const run = async (fn) => { try { if ((await fn()) === 'render') await render(); } catch (e) { report(e); } };
 
 addEventListener('hashchange', async () => { if (!app.me) return; await render(); scrollTo(0, 0); $('#main').focus({ preventScroll: true }); });

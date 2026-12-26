@@ -137,6 +137,7 @@ Limits to know about:
 
 ### Phase 6: Assistant and self-service setup (built without an AI model; limits await review)
 - ✅ **Assistant:** a chat button on every screen, for every role. It answers 22 kinds of question and explains how to do 38 things, in English and Arabic. It knows the screen, the role and the cycle stage: it shows what is waiting for that person, and says when a step is not theirs or not possible yet. It sees only what the person may see, never discusses their own pay, names its source, says when it leaves part of a question out, and changes nothing. Questions are not stored.
+- ✅ **Menu in the order of the review:** each role sees its screens under Set up, Plan pay, Review, Finish and Any time, with the current step marked and a lock and reason on screens that are not usable yet.
 - ✅ **Nothing is left out of the assistant:** `test/guide.test.js` fails when a screen, tab or action has no entry in `web/guide.js`, and the `assistant-keeper` agent writes the missing ones.
 - ✅ **Unusual entries:** six checks that compare each entry with similar ones, with the reason shown. Counts also appear in the approval list. Gender and nationality are not used.
 - ✅ **Drafted notes:** the facts are filled in; the manager has to add the reason before saving.
