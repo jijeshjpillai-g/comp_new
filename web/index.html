@@ -21,6 +21,12 @@
 </header>
 <nav id="nav" aria-label="Main"></nav>
 <main id="main" tabindex="-1"><div id="view">Loading…</div></main>
+<button type="button" id="chat-btn" aria-expanded="false" aria-controls="chat" hidden></button>
+<section id="chat" role="dialog" aria-labelledby="chat-t" hidden>
+  <header><div><h2 id="chat-t">Assistant</h2><small id="chat-who"></small></div><button type="button" class="lnk" id="ai-new" hidden></button><button type="button" class="icon" id="ai-close"></button></header>
+  <div id="chat-b" tabindex="0" role="region" aria-labelledby="chat-t"><div id="ai-start"></div><ol id="ai-log" aria-live="polite"></ol><div id="ai-here"></div></div>
+  <form><label for="ai-q" id="ai-l"></label><div class="row nowrap"><input id="ai-q" type="text" maxlength="300" autocomplete="off" dir="auto"><button id="ai-send"></button></div><div id="ai-msg" role="status"></div><p id="ai-foot"></p></form>
+</section>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="app.js" type="module"></script>
 </body>

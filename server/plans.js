@@ -5,6 +5,7 @@ import * as E from './engine.js';
 import * as V from './validate.js';
 import * as M from './rewards-math.js';
 import * as R from './rewards.js';
+import { leftOutBy } from './rules-math.js';
 import { COUNTRIES } from './seed.js';
 
 const { S, T, known, fail, need, own, conflict, statusOf, nodesWithReports, mayEditState, reopenForEdit } = svc.shared, HttpError = svc.HttpError;
@@ -103,7 +104,8 @@ export function addEvent({ emp, kind, date, good = false, fromGrade, fromDivisio
 }
 export function dropEvent(id, u) {
   need(u, 'hr'); const x = rowId('job_events', id) || fail(404, 'Unknown entry'), e = known(x.empId); if (own(x.empId, u)) fail(403, 'Conflict of interest: this decides your own pay'); if (!mayEditState()) fail(409, 'This can be changed only during planning and calibration');
-  reopenForEdit(e.managerId, u, { emp: e.name, action: 'undo-' + x.kind }); if (x.wasEligible) store.putEmp(e, { eligible: true, ineligibleReason: undefined });
+  reopenForEdit(e.managerId, u, { emp: e.name, action: 'undo-' + x.kind }); const rules = S().cycle.eligibilityRules, out = rules && x.wasEligible ? leftOutBy(rules, e, S().cycle.effectiveDate) : null;   // the rules may have changed since they left
+  if (x.wasEligible) store.putEmp(e, { eligible: !out, ineligibleReason: out?.reason });
   store.dropRow('job_events', x.id); store.audit(u, 'JOB_EVENT_UNDO', { emp: e.name, empId: x.empId, kind: x.kind }); store.save(); return view(u);
 }
 

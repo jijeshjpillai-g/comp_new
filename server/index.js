@@ -10,6 +10,9 @@ import * as market from './market.js';
 import * as plans from './plans.js';
 import * as offcycle from './offcycle.js';
 import * as letters from './letters.js';
+import * as setup from './setup.js';
+import * as odd from './unusual.js';
+import * as assistant from './assistant.js';
 import { HttpError } from './errors.js';
 import * as store from './store.js';
 
@@ -102,6 +105,14 @@ on('DELETE', '/api/offcycle/:id', (c) => offcycle.withdraw(c.p.id, c.u));
 on('GET', '/api/statement/:id', (c) => letters.statement(c.p.id, c.u));
 on('GET', '/api/letters/:id', (c) => letters.team(c.p.id, c.u));
 on('POST', '/api/letters/release', (c) => letters.release(c.body, c.u));
+on('GET', '/api/approval-rules', (c) => setup.approvalSetup(c.u));
+on('POST', '/api/approval-rules/preview', (c) => setup.previewApprovals(c.body, c.u));
+on('GET', '/api/eligibility', (c) => setup.eligibility(c.u));
+on('POST', '/api/eligibility', (c) => setup.setEligibility(c.body, c.u));
+on('GET', '/api/unusual', (c) => odd.unusual(c.q, c.u));
+on('GET', '/api/worksheet/:id/draft/:emp', (c) => odd.draft(c.p.id, c.p.emp, c.q.lang, c.u));
+on('GET', '/api/ask', (c) => assistant.start(c.u, c.q.page));
+on('POST', '/api/ask', (c) => assistant.ask(c.body, c.u));   // POST keeps questions out of addresses and logs; nothing is saved
 on('GET', '/api/budget/:id', (c) => svc.budgetView(c.p.id, c.u));
 on('PUT', '/api/budget/:id', (c) => svc.setBudget(c.p.id, c.body.children || {}, c.u, c.body.was));
 on('POST', '/api/pool', (c) => svc.setPool(c.body, c.u));

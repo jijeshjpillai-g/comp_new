@@ -2,6 +2,7 @@
 import { $, $$, app, api, t, esc, nm, fmt, money, ltr, pct, chip, meter, tw, head, icon, rangeBar, toast, msg, report, ask, pref, day, tf, flagMsg } from './ui.js';
 import { openComments, openModels, openUpload, mountThread } from './team.js';
 import { bonusHow } from './rewards.js';
+import { mountDraft, routeHtml } from './assist.js';
 
 /** Currency the amounts are shown in; 'local' is each person's own. What people type stays in the person's currency. */
 let shownIn = pref.get('ws-cur', 'local');
@@ -73,7 +74,7 @@ const rewardParts = () => Object.entries({ bonus: t('Bonus'), grant: t('Grants')
 const rewardLine = () => { const p = rewardParts(); return p.length ? `<div class="rwline">${p.map(({ l, x, over }) => `<span class="${over ? 'bad' : ''}">${l}: <b>${fmt(planIn(x.spend))}</b> ${t('of')} ${fmt(planIn(x.budget))} ${esc(planCur())}${over ? ` · ${t('Over budget')}` : ''}</span>`).join('')}</div>` : ''; };
 /** Phones: what is left and the submit button stay in reach while scrolling. */
 const miniHtml = () => { const b = sheet.budget, over = b.remaining < -0.5; return `<div class="sp ${over ? 'bad' : ''}"><span>${over ? t('Over budget') : t('Remaining')}</span> <b>${fmt(Math.abs(planIn(b.remaining)))}</b> <small>${esc(planCur())}</small>${meter(b.directSpend, b.direct, t('Budget'))}</div><button data-act="ws-submit" ${sheet.canEdit ? '' : 'disabled'}>${t('Submit')}</button>`; };
-const subHtml = () => `${esc(sheet.manager.title)}${sheet.manager.site ? ' · ' + esc(sheet.manager.site) : ''} · ${chip(sheet.status)}${sheet.locked ? ` <span class="chip warn">${t('locked')}</span>` : ''}${sheet.comment ? ` · ${esc(sheet.comment)}` : ''}`;
+const subHtml = () => `${esc(sheet.manager.title)}${sheet.manager.site ? ' · ' + esc(sheet.manager.site) : ''} · ${chip(sheet.status)}${sheet.locked ? ` <span class="chip warn">${t('locked')}</span>` : ''}${sheet.comment ? ` · ${esc(sheet.comment)}` : ''}${sheet.route ? routeHtml(sheet.route) : ''}`;
 
 export async function worksheetPage(arg) {
   const { me } = app; await queue;
@@ -126,9 +127,10 @@ function detail(r) {
     <h3>${t('Position in range')}</h3>${rangeBar(r)}<div class="legend"><span><i class="b0"></i>${t('Before')}</span><span><i class="b1"></i>${t('After')}</span></div>
     <dl>${fact('Pay range', `${ltr(`${fmt(r.min)} – ${fmt(r.mid)} – ${fmt(r.max)}`)} ${cur}`)}${fact('Compa', ltr(`${r.compa} → ${n.newCompa}`))}${fact('Market median (P50)', `${fmt(r.marketP50)} ${cur}`)}${fact('Pay vs market', pct(r.marketRatio * 100, 0))}</dl>
     <h3>${t('Pay change')}</h3><dl>${fact('Basic', `${m(r.salary)} ${cur}`)}${fact('Merit', `${m(n.meritAmt)} (${pct(n.merit)})`)}${fact('Promotion', n.promoAmt ? `${m(n.promoAmt)} (G${n.newGrade})` : '–')}${n.equityAmt ? fact('Equity adjustment', `${m(n.equityAmt)} (${pct(r.input.equity, 2)})`) : ''}${fact('Lump', n.lump ? m(n.lump) : '–')}${fact('New basic', `<b>${m(n.newSalary)}</b> ${cur}`)}${fact('Allowances', `${m(r.housing + r.transport + (n.allowDelta || 0))} ${cur}`)}${fact('Total cash', `${m(r.totalCashAfter)} ${cur}`)}</dl>
-    ${rewardFacts(r, m, cur)}<h3>${t('Context')}</h3><dl>${fact('Perf', r.perf)}${fact('Potential', esc(t(r.potential)))}${fact('Guideline', `${ltr(`${r.guideline.min}–${r.guideline.max}%`)} · ${t('Target')} ${pct(r.guideline.target)}`)}${fact('Hired', day(r.hireDate))}${fact('Last increase', day(r.lastIncreaseDate))}${fact('Nationality', esc(t(r.nationality)))}${fact('Note', esc(r.input.note || '–'))}</dl>
+    ${rewardFacts(r, m, cur)}<h3>${t('Context')}</h3><dl>${fact('Perf', r.perf)}${fact('Potential', esc(t(r.potential)))}${fact('Guideline', `${ltr(`${r.guideline.min}–${r.guideline.max}%`)} · ${t('Target')} ${pct(r.guideline.target)}`)}${fact('Hired', day(r.hireDate))}${fact('Last increase', day(r.lastIncreaseDate))}${fact('Nationality', esc(t(r.nationality)))}${mayNote(r) ? '' : fact('Note', esc(r.input.note || '–'))}</dl>${mayNote(r) ? `<h3>${t('Note')}</h3><div class="dlg-n"></div>` : ''}
     <h3>${t('How this was calculated')}</h3><div data-steps class="sub">${t('Loading…')}</div>${r.id === app.me.id ? '' : `<p><a href="#/statement/${esc(r.id)}" data-close>${t('Statement and letter')}</a></p>`}<h3>${t('Salary history')}</h3><div data-hist class="sub">${t('Loading…')}</div><h3>${t('Comments')}</h3><div class="dlg-e"></div><div data-talk></div>` });
 }
+const mayNote = (r) => sheet.canEdit && r.eligible && r.id !== app.me.id;
 /** Bonus score by part, and the grant, for the details panel. */
 function rewardFacts(r, m, cur) {
   const b = r.bonus, g = r.grant; if (!b && !g) return '';
@@ -146,7 +148,8 @@ function stepsHtml(steps, r) {
   return all.length ? `<ol class="calc">${all.map((s) => `<li>${show(s)}</li>`).join('')}</ol>` : `<p class="sub">${t('Not eligible')}</p>`;
 }
 async function fillDetail(d, r) {
-  const a = $('[data-close]', d); if (a) a.onclick = () => d.close('');
+  const a = $('[data-close]', d), n = $('.dlg-n', d); if (a) a.onclick = () => d.close('');
+  if (n) mountDraft(d, n, { sheet, r, onSave: async (note) => { const was = { note: seen.get(`${r.id}|note`) ?? '' }; sheet = await api(`/worksheet/${sheet.manager.id}/${r.id}`, { method: 'PUT', body: { note, was } }); redraw(); patch(); } });
   const id = sheet.manager.id, x = await api(`/worksheet/${id}/person/${r.id}`), act = { HIRE: t('Hired'), PROMOTION: t('Promotion'), CHANGE_SALARY: t('Salary change') };
   $('[data-steps]', d).outerHTML = stepsHtml(x.steps, r);
   $('[data-hist]', d).outerHTML = x.historyError ? `<p class="flag warn">${icon('warn')}${t('Salary history is not available right now.')}</p>` : tw(`<table><thead><tr><th>${t('From')}</th><th>${t('Reason')}</th><th class="n">${t('Basic')} (${esc(r.currency)})</th><th class="n">${t('Change')}</th></tr></thead><tbody>${x.history.map((h) => `<tr><td>${day(h.from)}</td><td>${act[h.action] || esc(h.action || '–')}</td><td class="n">${money(h.basic, h.currency)}</td><td class="n">${h.pct == null ? '–' : pct(h.pct)}</td></tr>`).join('')}</tbody></table>`, t('Salary history'));

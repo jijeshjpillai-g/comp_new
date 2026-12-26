@@ -7,7 +7,7 @@ import * as V from './validate.js';
 import * as fusion from './fusion.js';
 import { HttpError } from './errors.js';
 
-const { S, T, ctx, known, fail, canView, statusOf, sheetFor, row, reopenForEdit, nodeRec, nodesWithReports, mayEditState, fit } = svc.shared;
+const { S, T, ctx, known, fail, canView, statusOf, sheetFor, row, reopenForEdit, nodeRec, nodesWithReports, mayEditState, fit, waitingFor } = svc.shared;
 const now = () => new Date().toISOString();
 const { today } = svc;
 const rowId = (t, id) => S()[t].get(/^\d{1,15}$/.test(id) ? Number(id) : -1);
@@ -59,14 +59,14 @@ export function endDelegation(id, u) {
 /* ---------------- bulk approval ---------------- */
 /** Approve several worksheets, lowest level first so a team and its sub-teams can go together. What cannot be approved is reported; the rest still counts. */
 export function approveMany({ items }, u) {
-  const want = new Map(list(items, 'items', 2000).map((x) => [String(object(x, 'item').id), x.submittedAt])), depth = (id) => T().chain(id).length;
+  const want = new Map(list(items, 'items', 2000).map((x) => [String(object(x, 'item').id), { submittedAt: x.submittedAt, step: x.step }])), depth = (id) => T().chain(id).length;
   for (const id of want.keys()) known(id);
-  const approved = [], skipped = [];
+  const approved = [], skipped = []; let more = 0;
   for (const id of [...want.keys()].sort((a, b) => depth(b) - depth(a))) {
-    try { svc.approve(id, u, { submittedAt: want.get(id) }); approved.push(id); }
+    try { if (!svc.approve(id, u, want.get(id)).approved) more++; approved.push(id); }
     catch (e) { if (!(e instanceof HttpError)) throw e; skipped.push({ ...person_(id), reason: e.message }); }
   }
-  return { approved: approved.length, skipped };
+  return { approved: approved.length, more, skipped };
 }
 
 /* ---------------- notices and reminders (inside CompFlow only: nothing is e-mailed) ---------------- */
@@ -87,9 +87,9 @@ export function remind({ ids, all }, u) {
     const e = known(id); if (!T().isMgr(id)) fail(400, `${e.name} has no worksheet`);
     if (!wide && !T().chain(id).includes(u.id)) fail(403, 'You can only remind managers in your organization');
     const st = statusOf(id); if (st === 'approved') continue;
-    const [to, kind] = st === 'submitted' ? [e.managerId || svc.BOARD_ID, 'approve'] : [id, 'submit'];
-    if ((kind === 'submit' && !mayEditState()) || own(to, u) || recent.has(`${to}|${kind}`)) { skipped++; continue; }
-    recent.add(`${to}|${kind}`); notify(to, kind, kind === 'submit' ? id : null, u); sent++;
+    const [people, kind] = st === 'submitted' ? [waitingFor(id).slice(0, 3), 'approve'] : [[id], 'submit'], to = people.filter((x) => !own(x, u) && !recent.has(`${x}|${kind}`));
+    if ((kind === 'submit' && !mayEditState()) || !to.length) { skipped++; continue; }
+    for (const x of to) { recent.add(`${x}|${kind}`); notify(x, kind, kind === 'submit' ? id : null, u); sent++; }
   }
   store.audit(u, 'REMIND', { sent, skipped }); store.save(); return { sent, skipped };
 }

@@ -6,6 +6,7 @@ import { HttpError } from './errors.js';
 import { mappingCount } from './fusion-map.js';
 import * as V from './validate.js';
 import * as R from './rewards.js';
+import * as M from './rules-math.js';
 
 const S = () => store.load();
 const gradeMid = (g) => GRADE_MID[g];
@@ -66,7 +67,7 @@ export function userOf(id) {
   return { id: e.id, name: e.name, nameAr: e.nameAr, title: e.title, role, level: e.grade, reports: t.reports(e.id).length, scope: role === 'manager' ? e.id : t.root };
 }
 /** What team.js needs. Every function there checks access itself, with the same helpers as here. */
-export const shared = { S, T, ctx: () => ctx(), known: (id) => known(id), fail, canView: (u, id) => canView(u, id), statusOf: (id) => statusOf(id), sheetFor: (id, u) => sheetFor(id, u), row: (e) => row(e), approverError: (id, u) => approverError(id, u), reopenForEdit: (...a) => reopenForEdit(...a), nodeRec: (id) => nodeRec(id), own: (id, u) => id === u.id || id === u.actor, need: (...a) => need(...a), conflict: (...a) => conflict(...a), equityOf: (ids) => equityOf(ids), nodesWithReports: () => nodesWithReports(), mayEditState: () => mayEditState(), fit: (id) => fitForNode(id) };
+export const shared = { S, T, ctx: () => ctx(), known: (id) => known(id), fail, canView: (u, id) => canView(u, id), statusOf: (id) => statusOf(id), sheetFor: (id, u) => sheetFor(id, u), row: (e) => row(e), approverError: (id, u) => approverError(id, u), reopenForEdit: (...a) => reopenForEdit(...a), nodeRec: (id) => nodeRec(id), own: (id, u) => id === u.id || id === u.actor, need: (...a) => need(...a), conflict: (...a) => conflict(...a), equityOf: (ids) => equityOf(ids), nodesWithReports: () => nodesWithReports(), mayEditState: () => mayEditState(), fit: (id) => fitForNode(id), stake: (h, id) => stake(h, id), overBudget: (id) => blockers(id).late, routeFacts: (...a) => routeFacts(...a), waitingFor: (id) => waitingFor(id), divisions: () => divisions(), globalFit: () => globalFactor() };
 const canView = (u, mgrId) => u.role !== 'manager' || mgrId === u.id || T().chain(mgrId).includes(u.id);
 const mayEditState = () => ['planning', 'calibration'].includes(S().cycle.state);
 const need = (u, ...roles) => { if (!roles.includes(u.role)) fail(403, `Requires role: ${roles.join('/')}`); };
@@ -148,7 +149,7 @@ function sheetFor(mgrId, u) {
     comments: talk.filter((c) => c.empId !== u.id).length,
     equity: equityOf(t.reports(mgrId)), rewards: rewardsOf(mgrId),
     budget: { org: bud, direct, passedDown: E.round2(bud - direct), directSpend: ds, orgSpend: orgSpend(mgrId), remaining: E.round2(direct - ds), payroll: E.round2(rows.filter((r) => r.eligible).reduce((a, r) => a + r.salaryBase, 0)) },
-    status: st, comment: rec.comment, locked, calibrationOverride: calibOverride && ['submitted', 'approved'].includes(st), canEdit: !locked && (u.id === mgrId || isAncestor || u.role === 'hr'),
+    status: st, comment: rec.comment, route: ['submitted', 'approved'].includes(st) ? viewRoute(mgrId) : null, locked, calibrationOverride: calibOverride && ['submitted', 'approved'].includes(st), canEdit: !locked && (u.id === mgrId || isAncestor || u.role === 'hr'),
     matrix: { bands: E.COMPA_BANDS.map((b) => b.label), factor: E.round2(f) }, rows,
   };
 }
@@ -256,6 +257,7 @@ export function submit(mgrId, u) {
   if (!mayEditState()) fail(409, 'Cycle is not accepting submissions');
   const b = blockers(mgrId); if (b.blockers.length) throw new HttpError(422, 'Fix blocking issues before submitting', b.blockers);
   const n = nodeRec(mgrId); n.status = 'submitted'; n.submittedAt = new Date().toISOString(); n.submittedBy = u.name; n.overBudget = b.late; n.comment = undefined;
+  n.route = { steps: mgrId === t.root ? [] : M.extraSteps(S().cycle.approvalRules, routeFacts(mgrId, b.late)), done: [] };
   store.audit(u, 'SUBMIT', { mgrId, spend: sh.budget.directSpend, overBudget: b.late }); store.save();
   return sheetFor(mgrId, u);
 }
@@ -263,27 +265,61 @@ export function submit(mgrId, u) {
 function approverError(mgrId, u, { returning = false } = {}) {
   const t = T();
   if (u.id === mgrId || t.reports(mgrId).includes(u.id)) return 'Conflict of interest: your own pay is decided in this worksheet';
+  if (t.chain(u.id).includes(mgrId)) return 'Conflict of interest: you work for this person';
   if (mgrId === t.root) return u.role === 'board' || (S().cycle.rootApprovers || []).includes(u.id) ? null : 'The top-level worksheet must be approved by the Compensation Committee';
   if (t.chain(mgrId).includes(u.id) || u.role === 'hr' || (returning && u.role === 'board')) return null;
   return 'You are not an approver for this organization';
 }
-export function approve(mgrId, u, { submittedAt } = {}) {
+/* ---------------- approval steps ----------------
+ * The usual approval comes first. HR's rules can add a second manager, HR or an executive; each step needs a different person.
+ */
+export const divisions = () => [...new Set(S().emps.filter((e) => e.managerId).map((e) => e.division))].sort();
+/** What the approval rules look at. */
+function routeFacts(id, over) {
+  const t = T(), rs = t.reports(id).map((x) => t.byId.get(x)).filter((e) => e.eligible).map(row), sum = (f) => rs.reduce((a, x) => a + f(x), 0);
+  return { over, division: t.byId.get(id).division, spend: directSpend(id), promotions: sum((x) => Number(x.r.promoAmt > 0)), flags: sum((x) => x.flags.length), raise: rs.reduce((a, x) => Math.max(a, x.r.totalPct), 0) };
+}
+const routeOf = (id) => S().nodes[id]?.route || { steps: [], done: [] };
+/** The step waiting now. Worksheets submitted before there were steps need the usual approval only. */
+const nextStep = (id) => { const r = routeOf(id); return r.done.length ? r.steps.find((s) => !r.done.some((d) => d.step === s)) || null : 'line'; };
+/** Their own pay is in this worksheet, or they work under the person whose worksheet it is. */
+const stake = (h, id) => h === id || T().reports(id).includes(h) || (T().byId.has(h) && T().chain(h).includes(id));
+/** Who can give an extra step. When nobody can, an executive does; failing that the committee, which may act more than once, so a route can always finish. */
+function stepPeople(need, id) {
+  const used = new Set(routeOf(id).done.flatMap((d) => [d.byId, d.actor])), free = (x) => !used.has(x) && !stake(x, id), staff = (role) => users().filter((u) => u.role === role).map((u) => u.id).filter(free);
+  const first = need === 'above' ? T().chain(id).filter(free) : staff(need); if (first.length) return first;
+  const exec = staff('exec'); return exec.length ? exec : [BOARD_ID];
+}
+const waitingFor = (id) => { const s = nextStep(id); return !s ? [] : s === 'line' ? [T().byId.get(id).managerId || BOARD_ID] : stepPeople(s, id); };
+const viewRoute = (id) => { const r = routeOf(id); return r.steps.length ? ['line', ...r.steps].map((k) => { const d = r.done.find((x) => x.step === k); return { k, by: d?.by || null, at: d?.at || null }; }) : null; };
+const STEP_NAME = { above: 'a second manager', hr: 'HR', exec: 'an executive' };
+/** approverError, allowing for the steps already given. */
+function stepError(id, u, { returning = false } = {}) {
+  const base = approverError(id, u, { returning }), step = nextStep(id); if (!step || step === 'line') return base;
+  const mine = (d) => [d.byId, d.actor].some((x) => x && (x === u.id || x === u.actor)), did = routeOf(id).done.some(mine);
+  if (stepPeople(step, id).includes(u.id) && (u.id === BOARD_ID || !did)) return null;
+  if (returning || (base && stake(u.id, id))) return base; return did ? 'You have already approved this worksheet. The next approval has to come from someone else.' : `This worksheet now needs approval from ${STEP_NAME[step]}`;
+}
+export function approve(mgrId, u, { submittedAt, step: seen } = {}) {
   known(mgrId);
   const t = T(); const n = nodeRec(mgrId);
-  const err = approverError(mgrId, u); if (err) fail(403, err);
+  const err = stepError(mgrId, u); if (err) fail(403, err);
   if (n.status !== 'submitted') fail(409, 'Node is not submitted');
   if (submittedAt !== undefined && submittedAt !== n.submittedAt) conflict('This worksheet was changed and submitted again after you opened this page. Review the new figures before approving.');
   const pend = t.childMgrs(mgrId).filter((c) => statusOf(c) !== 'approved');
   if (pend.length) fail(409, `Waiting on approval of: ${pend.map((c) => t.byId.get(c).name).join(', ')}`);
-  n.status = 'approved'; n.approvedBy = u.name; n.approvedAt = new Date().toISOString();
-  store.audit(u, 'APPROVE', { mgrId, name: t.byId.get(mgrId).name }); store.save();
-  return { ok: true };
+  const step = nextStep(mgrId) || 'line', at = new Date().toISOString();
+  if (seen !== undefined && seen !== step) conflict('Someone else approved this worksheet after you opened this page, so it is now at a different step. Reload the page before approving.');
+  n.route = { steps: routeOf(mgrId).steps, done: [...routeOf(mgrId).done, { step, byId: u.id, actor: u.actor, by: u.name, at }] };
+  const next = nextStep(mgrId); if (!next) { n.status = 'approved'; n.approvedBy = u.name; n.approvedAt = at; }
+  store.audit(u, next ? 'APPROVE_STEP' : 'APPROVE', { mgrId, name: t.byId.get(mgrId).name, ...(next || step !== 'line' ? { step, next: next || undefined } : {}) }); store.save();
+  return { ok: true, approved: !next, next };
 }
 const cascadeUp = (id) => { for (const a of T().chain(id)) if (['submitted', 'approved'].includes(S().nodes[a]?.status)) S().nodes[a].status = 'in_progress'; };
 export function sendBack(mgrId, comment, u) {
   known(mgrId);
   const n = nodeRec(mgrId);
-  const err = approverError(mgrId, u, { returning: true }); if (err) fail(403, err);
+  const err = stepError(mgrId, u, { returning: true }); if (err) fail(403, err);
   if (typeof comment !== 'string' || comment.trim().length < 3) fail(400, 'A comment is required when returning');
   n.status = 'returned'; n.comment = `${u.name}: ${comment}`; cascadeUp(mgrId);
   store.putRow('notices', { to: mgrId, kind: 'returned', mgrId, by: u.name, at: new Date().toISOString() });
@@ -360,7 +396,7 @@ function unchanged(was, p) {
 export function updateCycle({ was, ...p }, u) {
   need(u, 'hr'); const c = S().cycle; unchanged(was, p);
   if (loadStarted()) fail(409, LOADED);
-  const KNOWN = ['name', 'effectiveDate', 'maxMeritPct', 'minMonthsSinceIncrease', 'budgetEnforcement', 'guidelineEnforcement', 'matrix', 'rootApprovers', 'requiredSignoffs', 'fx', 'allowanceLinked', 'equityPoolPct'];
+  const KNOWN = ['name', 'effectiveDate', 'maxMeritPct', 'minMonthsSinceIncrease', 'budgetEnforcement', 'guidelineEnforcement', 'matrix', 'rootApprovers', 'requiredSignoffs', 'fx', 'allowanceLinked', 'equityPoolPct', 'approvalRules'];
   const unknown = Object.keys(p || {}).filter((k) => !KNOWN.includes(k));
   if (unknown.length) fail(400, `Unknown setting(s): ${unknown.join(', ')}`);
   const next = {};   // validate everything first, apply atomically
@@ -373,6 +409,7 @@ export function updateCycle({ was, ...p }, u) {
   if ('guidelineEnforcement' in p) next.guidelineEnforcement = V.oneOf(p.guidelineEnforcement, ['warn', 'error'], 'guidelineEnforcement');
   if ('allowanceLinked' in p) { if (typeof p.allowanceLinked !== 'boolean') fail(400, 'allowanceLinked must be true or false'); next.allowanceLinked = p.allowanceLinked; }
   if ('requiredSignoffs' in p) next.requiredSignoffs = V.num(p.requiredSignoffs, { min: 1, max: 3, int: true, name: 'requiredSignoffs' });
+  if ('approvalRules' in p) next.approvalRules = M.approvalRules(p.approvalRules, divisions());
   if ('matrix' in p) { const err = V.matrixError(p.matrix, next.maxMeritPct ?? c.maxMeritPct); if (err) fail(400, err); next.matrix = p.matrix; }
   if ('fx' in p) {
     if (!p.fx || typeof p.fx !== 'object') fail(400, 'fx must be an object {CUR: rate}');
@@ -475,7 +512,7 @@ export function dashboard(scopeId, u) {
     nationalisation: nationalisation(emps, eff),
     orgs: t.childMgrs(scopeId).map((c) => orgTree(c, u, 0)),
     equityAdj: equityOf(ids), rewards: R.teamRewards(ids.map((i) => t.byId.get(i))),
-    pending: mgrs.filter((m) => statusOf(m) === 'submitted' && (t.chain(m).includes(u.id) || u.role !== 'manager')).map((m) => ({ id: m, name: t.byId.get(m).name })),
+    pending: mgrs.filter((m) => statusOf(m) === 'submitted' && (u.role !== 'manager' || !stepError(m, u))).map((m) => ({ id: m, name: t.byId.get(m).name })),
   };
 }
 
@@ -524,11 +561,11 @@ export function approvals(u, limit = 200) {
   const t = T(), out = [];
   for (const id of nodesWithReports()) {
     if (statusOf(id) !== 'submitted') continue;
-    const canApprove = !approverError(id, u), canReturn = !approverError(id, u, { returning: true });
+    const canApprove = !stepError(id, u), canReturn = !stepError(id, u, { returning: true });
     if (!canApprove && !canReturn) continue;
     const e = t.byId.get(id), n = S().nodes[id] || {};
     out.push({ id, name: e.name, nameAr: e.nameAr, title: e.title, level: e.grade, headcount: t.reports(id).length, budget: E.directBudget(S().budgets, t, id), spend: directSpend(id), flags: t.reports(id).reduce((a, r) => a + row(t.byId.get(r)).flags.length, 0),
-      equity: equityOf(t.reports(id)).cost, rewards: rewardsOf(id), waitingOn: t.childMgrs(id).filter((c) => statusOf(c) !== 'approved').length, submittedAt: n.submittedAt, submittedBy: n.submittedBy, canApprove, canReturn });
+      equity: equityOf(t.reports(id)).cost, rewards: rewardsOf(id), waitingOn: t.childMgrs(id).filter((c) => statusOf(c) !== 'approved').length, submittedAt: n.submittedAt, submittedBy: n.submittedBy, step: nextStep(id), route: viewRoute(id), canApprove, canReturn });
   }
   out.sort((a, b) => Number(b.canApprove) - Number(a.canApprove) || a.waitingOn - b.waitingOn || a.level - b.level || a.name.localeCompare(b.name));
   return { total: out.length, items: out.slice(0, limit) };

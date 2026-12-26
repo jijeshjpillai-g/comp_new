@@ -135,9 +135,20 @@ Limits to know about:
 - An off-cycle raise does not re-split budgets already given to managers.
 - Letters are read on screen, printed or saved as PDF from the browser. They are not e-mailed.
 
-### Phase 6: Assistant and self-service setup (M)
-Questions in plain language, anomaly detection, drafted justifications, configurable approval routes, and eligibility rules without code.
-- *Limits:* the assistant never changes pay, only sees what the user may see, and shows its sources. Privacy review comes first.
+### Phase 6: Assistant and self-service setup (built without an AI model; limits await review)
+- ✅ **Assistant:** a chat button on every screen, for every role. It answers 22 kinds of question and explains how to do 38 things, in English and Arabic. It knows the screen, the role and the cycle stage: it shows what is waiting for that person, and says when a step is not theirs or not possible yet. It sees only what the person may see, never discusses their own pay, names its source, says when it leaves part of a question out, and changes nothing. Questions are not stored.
+- ✅ **Nothing is left out of the assistant:** `test/guide.test.js` fails when a screen, tab or action has no entry in `web/guide.js`, and the `assistant-keeper` agent writes the missing ones.
+- ✅ **Unusual entries:** six checks that compare each entry with similar ones, with the reason shown. Counts also appear in the approval list. Gender and nationality are not used.
+- ✅ **Drafted notes:** the facts are filled in; the manager has to add the reason before saving.
+- ✅ **Approval routes:** HR adds rules, such as "over budget also needs HR". Each step needs a different person, and a route can always finish.
+- ✅ **Eligibility:** HR sets who takes part, with a preview of who changes, which entries are removed and what it does to the budget total.
+- ✅ Tighter rule: nobody can approve the worksheet of a manager they work under.
+
+Still open:
+- **AI model:** not connected. Legal decides whether pay questions may go to one, and where it may be hosted. A safe design is described in `docs/ASSISTANT_METHODS.md`.
+- The limits for unusual entries are our own choice and need a compensation specialist's review.
+- The assistant recognises set patterns, so some phrasings will not be understood. It then says so and shows examples.
+- A native speaker still has to review the Arabic questions and answers.
 
 ### Phase 7: Production (L)
 Starts once you accept the proof of concept. **No real pay data is loaded before this phase is complete,** because until then anyone can choose which user to be.
@@ -161,22 +172,24 @@ Defined in `.claude/agents/`. They are available in new Claude Code sessions in 
 | `ux-designer` | Designs the flow and states, and reviews the built screens | Docs |
 | `backend-developer` | API, pay calculations, storage, Fusion adapter | `server/` |
 | `frontend-developer` | Screens, charts, Arabic, accessibility | `web/` |
+| `assistant-keeper` | Teaches the chat assistant every new screen, button and rule | Assistant files, translations, tests |
 | `test-engineer` | Automated tests, including failure cases | `test/` |
 | `qa-reviewer` | Independent check against the spec, in a browser | Nothing |
 | `security-reviewer` | Access, own-pay and data exposure checks | Nothing |
 
-**Flow for each feature:** product owner → designer → backend → frontend → test engineer → QA and security in parallel → fixes → you accept. Backend and frontend can run in parallel once the API is agreed.
+**Flow for each feature:** product owner → designer → backend → frontend → assistant keeper → test engineer → QA and security in parallel → fixes → you accept. Backend and frontend can run in parallel once the API is agreed.
 
 The folder limits are instructions, not technical locks. The two reviewers have no Edit or Write tool, but they can run shell commands.
 
 **To start a feature**, ask for example: *"Use the comp-product-owner agent to write the spec for bulk approval from docs/ROADMAP.md."* Agents run only when asked, and each one uses extra tokens.
 
 ## 4. Gate for every phase
-1. `npm test` and `npm run qa` pass, and `npm run bench` stays within the limits in `docs/QA_PLAN.md`.
-2. Every new screen works in English and Arabic, on desktop and at 390 px, in light and dark, by keyboard, with no serious axe findings.
-3. Every new API route has tests for wrong role, wrong organisation and own pay.
-4. Pay calculations match worked examples written before the code.
-5. No open high or medium defects.
+1. The assistant knows every new screen, tab and action, for each role (`assistant-keeper`; `npm test` fails otherwise).
+2. `npm test` and `npm run qa` pass, and `npm run bench` stays within the limits in `docs/QA_PLAN.md`.
+3. Every new screen works in English and Arabic, on desktop and at 390 px, in light and dark, by keyboard, with no serious axe findings.
+4. Every new API route has tests for wrong role, wrong organisation and own pay.
+5. Pay calculations match worked examples written before the code.
+6. No open high or medium defects.
 
 ## 5. Decisions needed
 | Decision | Needed before | Suggestion |

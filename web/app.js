@@ -5,25 +5,20 @@ import * as W from './worksheet.js';
 import * as Team from './team.js';
 import * as I from './insights.js';
 import * as R from './rewards.js';
+import * as A from './assist.js';
+import * as Chat from './chat.js';
+import { MENU } from './guide.js';
 
 const q = new URLSearchParams(location.search);
 if (q.get('as')) pref.set('user', q.get('as'));
 if (q.get('lang')) { app.lang = q.get('lang') === 'ar' ? 'ar' : 'en'; pref.set('lang', app.lang); }
 if (q.get('as') || q.get('lang')) history.replaceState(null, '', location.pathname + location.hash);
 
-const PAGES = { ...P.PAGES, ...I.PAGES, ...R.PAGES, worksheet: W.worksheetPage }, ACTIONS = { ...P.ACTIONS, ...W.ACTIONS, ...Team.ACTIONS, ...I.ACTIONS, ...R.ACTIONS };
-/** On a phone the first four are always visible; the rest are under More. */
-const NAV = {
-  manager: [['overview', 'Overview'], ['worksheet', 'Worksheet'], ['approvals', 'Approvals'], ['budget', 'Budget'], ['calibration', 'Calibration'], ['scenario', 'Scenarios'], ['offcycle', 'Off-cycle changes'], ['letters', 'Letters'], ['mine', 'My rewards']],
-  exec: [['overview', 'Overview'], ['approvals', 'Approvals'], ['budget', 'Budget'], ['equity', 'Pay equity'], ['calibration', 'Calibration'], ['scenario', 'Scenarios'], ['rewards', 'Bonus and incentives'], ['offcycle', 'Off-cycle changes'], ['letters', 'Letters'], ['hr', 'Cycle & Governance'], ['mine', 'My rewards']],
-  hr: [['overview', 'Overview'], ['hr', 'HR Cockpit'], ['worksheet', 'Worksheet'], ['approvals', 'Approvals'], ['budget', 'Budget'], ['calibration', 'Calibration'], ['equity', 'Pay equity'], ['market', 'Market and ranges'], ['rewards', 'Bonus and incentives'], ['offcycle', 'Off-cycle changes'], ['scenario', 'Scenarios'], ['letters', 'Letters'], ['fusion', 'Fusion'], ['audit', 'Audit'], ['mine', 'My rewards']],
-  board: [['overview', 'Overview'], ['approvals', 'Approvals'], ['hr', 'Governance'], ['audit', 'Audit'], ['offcycle', 'Off-cycle changes']],
-  employee: [['mine', 'My rewards']],
-};
+const PAGES = { ...P.PAGES, ...I.PAGES, ...R.PAGES, ...A.PAGES, worksheet: W.worksheetPage }, ACTIONS = { ...P.ACTIONS, ...W.ACTIONS, ...Team.ACTIONS, ...I.ACTIONS, ...R.ACTIONS, ...A.ACTIONS };
 /** Someone without a team has nothing to plan or approve; they only see their own statement. */
-const menu = () => NAV[app.me.role === 'manager' && !app.me.reports ? 'employee' : app.me.role], home = () => menu()[0][0];
+const menu = () => MENU[app.me.role === 'manager' && !app.me.reports ? 'employee' : app.me.role], home = () => menu()[0][0];
 /** Pages reachable by link but not in the menu (approvers open worksheets read-only; managers cannot). */
-const allowed = (page) => menu().some(([k]) => k === page) || page === 'letter' || (menu() !== NAV.employee && (page === 'worksheet' || (page === 'statement' && app.me.role !== 'board')));
+const allowed = (page) => menu().some(([k]) => k === page) || page === 'letter' || (menu() !== MENU.employee && (page === 'worksheet' || (page === 'statement' && app.me.role !== 'board')));
 const route = () => (location.hash.slice(2) || home()).split('/');
 let seq = 0;
 
@@ -60,7 +55,7 @@ async function render() {
   view.setAttribute('aria-busy', 'true');
   let html; try { html = await PAGES[page](arg); } catch (e) { html = `<div class="card"><h1>${t('Something went wrong')}</h1><p class="flag error">${esc(e.message)}</p></div>`; }
   if (my !== seq) return;
-  view.innerHTML = html; view.dataset.page = route().join('/'); view.removeAttribute('aria-busy');
+  view.innerHTML = html; $('.tabs a.on', view)?.scrollIntoView({ block: 'nearest', inline: 'center' }); view.dataset.page = route().join('/'); view.removeAttribute('aria-busy'); Chat.onPage(route().join('/'));
   document.title = `${$('h1', view)?.textContent || ''} – CompFlow`;
 }
 /** Phone menus: More (navigation) and the options button in the header. */
@@ -74,16 +69,16 @@ $('#view').addEventListener('click', (e) => {
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
   run(async () => { b.disabled = true; try { return await ACTIONS[b.dataset.act](b); } finally { b.disabled = false; } });
 });
-for (const [type, fn] of [['change', 'onChange'], ['input', 'onInput']]) $('#view').addEventListener(type, (e) => run(async () => { for (const m of [P, W, Team, I, R]) await m[fn]?.(e.target); }));
+for (const [type, fn] of [['change', 'onChange'], ['input', 'onInput']]) $('#view').addEventListener(type, (e) => run(async () => { for (const m of [P, W, Team, I, R, A]) await m[fn]?.(e.target); }));
 $('#view').addEventListener('keydown', W.onKey);
 document.addEventListener('click', (e) => $$('details.pop[open]').forEach((d) => { if (!d.contains(e.target)) d.open = false; }));
 $('#nav').addEventListener('click', (e) => { if (e.target.closest('#more')) toggle($('#more'), $('#nav')); else if (e.target.closest('a.on')) closeMenus(); });
 $('#opts').onclick = () => toggle($('#opts'), $('.top'));
 document.addEventListener('click', (e) => { if (!e.target.closest('#nav')) toggle($('#more'), $('#nav'), false); if (!e.target.closest('.top')) toggle($('#opts'), $('.top'), false); });
 addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; const b = $('#nav').classList.contains('open') ? $('#more') : $('.top').classList.contains('open') ? $('#opts') : null; closeMenus(); b?.focus(); });
-$('#acting select').onchange = (e) => { app.acting = e.target.value; app.me = null; history.replaceState(null, '', '#/'); boot(); };
-$('#persona').onchange = (e) => { app.acting = ''; pref.set('user', e.target.value); app.me = null; history.replaceState(null, '', '#/'); boot(); };
+$('#acting select').onchange = (e) => { app.acting = e.target.value; app.me = null; Chat.forget(); history.replaceState(null, '', '#/'); boot(); };
+$('#persona').onchange = (e) => { Chat.forget(); app.acting = ''; pref.set('user', e.target.value); app.me = null; history.replaceState(null, '', '#/'); boot(); };
 $('#lang').onchange = (e) => { app.lang = e.target.value; pref.set('lang', app.lang); boot(); };
 $('#theme').onclick = (e) => { const b = e.target.closest('[data-theme-set]'); if (!b) return; document.documentElement.dataset.theme = b.dataset.themeSet; pref.set('theme', b.dataset.themeSet); markTheme(); };
-markTheme(); initTooltips(); watchTables();
+markTheme(); initTooltips(); watchTables(); Chat.initChat();
 boot().catch((e) => { $('#view').textContent = t('Failed to start') + ': ' + e.message; });
